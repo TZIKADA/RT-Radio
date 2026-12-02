@@ -216,31 +216,8 @@ export default function Home() {
                             </Modal.Title>
                         </Modal.Header>
                         <Modal.Body>
-                            <dl className="release-details mb-4">
-                                <dt>{t("releaseTag")}</dt>
-                                <dd>
-                                    <code dir="ltr">
-                                        {selectedHeader.release.tag}
-                                    </code>
-                                </dd>
-                                {releaseDate && (
-                                    <>
-                                        <dt>{t("releaseDate")}</dt>
-                                        <dd>
-                                            <time
-                                                dateTime={
-                                                    selectedHeader.release
-                                                        .publishedAt ?? undefined
-                                                }
-                                            >
-                                                {releaseDate}
-                                            </time>
-                                        </dd>
-                                    </>
-                                )}
-                            </dl>
 
-                            <h3 className="h6 fw-bold">{t("description")}</h3>
+
                             <div className="mb-4">
                                 {selectedHeader.release.description ? (
                                     <Suspense
@@ -269,8 +246,29 @@ export default function Home() {
                                     </div>
                                 )}
                             </div>
-
-                            <h3 className="h6 fw-bold">{t("releaseFiles")}</h3>
+ <dl className="release-details mb-4">
+                                <dt>{t("releaseTag")}</dt>
+                                <dd>
+                                    <code dir="ltr">
+                                        {selectedHeader.release.tag}
+                                    </code>
+                                </dd>
+                                {releaseDate && (
+                                    <>
+                                        <dt>{t("releaseDate")}</dt>
+                                        <dd>
+                                            <time
+                                                dateTime={
+                                                    selectedHeader.release
+                                                        .publishedAt ?? undefined
+                                                }
+                                            >
+                                                {releaseDate}
+                                            </time>
+                                        </dd>
+                                    </>
+                                )}
+                            </dl>
                             {selectedHeader.release.assets.length > 0 ? (
                                 <ul className="list-unstyled mb-0">
                                     {selectedHeader.release.assets.map(
@@ -308,6 +306,7 @@ export default function Home() {
                                     {t("noReleaseAssets")}
                                 </p>
                             )}
+
                         </Modal.Body>
                     </>
                 )}
