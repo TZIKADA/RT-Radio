@@ -28,10 +28,11 @@ grouped into `app/`, `auth/`, `components/`, `pages/`, and `lib/`.
 2. **Sign up**
     - Optionally provide a phone number for account metadata.
 3. **Sign in**
-    - The home page reads assigned header IDs from `user_headers` and their
-      cached GitHub release metadata from `headers.github_cache`. The browser
+    - The home page loads the user's assigned headers and their cached GitHub
+      release metadata (`headers.github_cache`) in a single query on
+      `user_headers`, which embeds each assignment's `headers` row. The browser
       never calls the GitHub API.
-    - Cards show the GitHub release title. The info dialog includes its notes,
+    - Cards show the GitHub release title. The info dialog includes its notes (rendered as Markdown),
       tag, release date, and uploaded assets; the card download link downloads
       the release source ZIP.
 4. **Manage your account**

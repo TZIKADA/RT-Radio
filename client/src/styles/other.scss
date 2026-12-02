@@ -70,8 +70,49 @@
 }
 
 .release-description {
-    white-space: pre-wrap;
     overflow-wrap: anywhere;
+
+    // Shown while the Markdown renderer loads, and for plain text.
+    &.release-description-plain {
+        white-space: pre-wrap;
+    }
+
+    // Notes live inside a dialog section titled "Description", so keep the
+    // README's own headings small.
+    h1,
+    h2,
+    h3,
+    h4,
+    h5,
+    h6 {
+        margin: 1rem 0 0.5rem;
+        font-size: 1rem;
+        font-weight: 700;
+    }
+
+    > :first-child {
+        margin-top: 0;
+    }
+
+    > :last-child {
+        margin-bottom: 0;
+    }
+
+    pre {
+        padding: 0.75rem;
+        overflow-x: auto;
+        border-radius: var(--bs-border-radius);
+        background: var(--bs-tertiary-bg);
+    }
+
+    pre code {
+        color: inherit;
+    }
+
+    table {
+        display: block;
+        overflow-x: auto;
+    }
 }
 
 .release-details {

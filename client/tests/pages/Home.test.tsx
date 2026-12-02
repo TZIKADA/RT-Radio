@@ -6,8 +6,6 @@ import { MemoryRouter } from "react-router";
 const supabaseMocks = vi.hoisted(() => ({
     from: vi.fn(),
     assignmentsSelect: vi.fn(),
-    headersSelect: vi.fn(),
-    headersIn: vi.fn(),
     fetch: vi.fn(),
 }));
 
@@ -39,9 +37,10 @@ function release(overrides: Record<string, unknown> = {}) {
     };
 }
 
-// A `headers` row whose github_cache holds the cached release.
-function headerRow(id: string, overrides: Record<string, unknown> = {}) {
-    return { id, github_cache: release(overrides) };
+// A `user_headers` row with its embedded `headers` row, whose github_cache
+// holds the cached release.
+function assignment(id: string, overrides: Record<string, unknown> = {}) {
+    return { headers: { id, github_cache: release(overrides) } };
 }
 
 describe("Home", () => {
@@ -49,22 +48,11 @@ describe("Home", () => {
         vi.clearAllMocks();
         vi.stubGlobal("fetch", supabaseMocks.fetch);
 
-        const headersQuery = {
-            select: supabaseMocks.headersSelect,
-            in: supabaseMocks.headersIn,
-        };
-        supabaseMocks.from.mockImplementation((table: string) =>
-            table === "user_headers"
-                ? { select: supabaseMocks.assignmentsSelect }
-                : headersQuery,
-        );
-        supabaseMocks.assignmentsSelect.mockResolvedValue({
-            data: [{ header_id: "header-1" }],
-            error: null,
+        supabaseMocks.from.mockReturnValue({
+            select: supabaseMocks.assignmentsSelect,
         });
-        supabaseMocks.headersSelect.mockReturnValue(headersQuery);
-        supabaseMocks.headersIn.mockResolvedValue({
-            data: [headerRow("header-1")],
+        supabaseMocks.assignmentsSelect.mockResolvedValue({
+            data: [assignment("header-1")],
             error: null,
         });
     });
@@ -82,16 +70,22 @@ describe("Home", () => {
         );
     }
 
-    it("loads cached releases from headers and shows release information and downloads", async () => {
+    async function openDetails(name: string) {
+        const user = userEvent.setup();
+        await user.click(
+            await screen.findByRole("button", {
+                name: `Release details: ${name}`,
+            }),
+        );
+        return { user, dialog: screen.getByRole("dialog") };
+    }
+
+    it("loads assigned headers and their cached releases in a single query", async () => {
         const user = userEvent.setup();
         supabaseMocks.assignmentsSelect.mockResolvedValue({
-            data: [{ header_id: "header-1" }, { header_id: "header-2" }],
-            error: null,
-        });
-        supabaseMocks.headersIn.mockResolvedValue({
             data: [
-                headerRow("header-1"),
-                headerRow("header-2", {
+                assignment("header-1"),
+                assignment("header-2", {
                     name: "Alternate Header Release",
                     tag_name: "v2.0.0",
                     zipball_url:
@@ -111,19 +105,12 @@ describe("Home", () => {
         expect(
             screen.getByRole("heading", { name: "Alternate Header Release" }),
         ).toBeInTheDocument();
-        expect(supabaseMocks.from).toHaveBeenNthCalledWith(1, "user_headers");
+        expect(supabaseMocks.from).toHaveBeenCalledOnce();
+        expect(supabaseMocks.from).toHaveBeenCalledWith("user_headers");
         expect(supabaseMocks.assignmentsSelect).toHaveBeenCalledWith(
-            "header_id",
+            "headers(id,github_cache)",
         );
-        expect(supabaseMocks.from).toHaveBeenNthCalledWith(2, "headers");
-        expect(supabaseMocks.headersSelect).toHaveBeenCalledWith(
-            "id,github_cache",
-        );
-        expect(supabaseMocks.headersIn).toHaveBeenCalledWith("id", [
-            "header-1",
-            "header-2",
-        ]);
-        // The GitHub API must no longer be called from the browser.
+        // The GitHub API must not be called from the browser.
         expect(supabaseMocks.fetch).not.toHaveBeenCalled();
 
         const downloadButtons = screen.getAllByRole("button", {
@@ -145,8 +132,12 @@ describe("Home", () => {
             }),
         );
         const dialog = screen.getByRole("dialog");
-        expect(within(dialog).getByText(/Fixes[\s\S]+updates the main header/))
-            .toBeInTheDocument();
+        // The notes are Markdown: the bullet renders as a list item.
+        expect(
+            (await within(dialog).findByText("updates the main header"))
+                .tagName,
+        ).toBe("LI");
+        expect(within(dialog).getByText("Fixes")).toBeInTheDocument();
         expect(within(dialog).getByText("v1.2.0")).toBeInTheDocument();
         expect(within(dialog).getByText("main-header.bin")).toBeInTheDocument();
         expect(dialog.querySelector("time")).toHaveAttribute(
@@ -161,11 +152,65 @@ describe("Home", () => {
         );
     });
 
-    it("shows a clean description without generated release metadata", async () => {
-        const user = userEvent.setup();
-        supabaseMocks.headersIn.mockResolvedValue({
+    it("renders release notes as Markdown", async () => {
+        supabaseMocks.assignmentsSelect.mockResolvedValue({
             data: [
-                headerRow("header-1", {
+                assignment("header-1", {
+                    body: "## Changes\n\nThis is **important** and `code`.\n\nSee [the docs](https://example.com/docs).\n\n| Name | Value |\n| ---- | ----- |\n| a | 1 |",
+                }),
+            ],
+            error: null,
+        });
+        renderHome();
+
+        const { dialog } = await openDetails("Main Header Release");
+
+        expect(
+            await within(dialog).findByRole("heading", { name: "Changes" }),
+        ).toBeInTheDocument();
+        expect(within(dialog).getByText("important").tagName).toBe("STRONG");
+        expect(within(dialog).getByText("code").tagName).toBe("CODE");
+        expect(
+            within(dialog).getByRole("table"),
+        ).toBeInTheDocument();
+        expect(
+            within(dialog).getByRole("link", { name: "the docs" }),
+        ).toHaveAttribute("href", "https://example.com/docs");
+        expect(
+            within(dialog).getByRole("link", { name: "the docs" }),
+        ).toHaveAttribute("target", "_blank");
+        expect(
+            within(dialog).getByRole("link", { name: "the docs" }),
+        ).toHaveAttribute("rel", "noopener noreferrer");
+    });
+
+    it("does not render raw HTML, images or unsafe links from release notes", async () => {
+        supabaseMocks.assignmentsSelect.mockResolvedValue({
+            data: [
+                assignment("header-1", {
+                    body: "Safe text\n\n<script>window.hacked = true</script>\n\n<img src=x onerror=alert(1)>\n\n![tracker](https://evil.example/pixel.png)\n\n[click](javascript:alert(1))",
+                }),
+            ],
+            error: null,
+        });
+        renderHome();
+
+        const { dialog } = await openDetails("Main Header Release");
+
+        await within(dialog).findByText("Safe text");
+        expect(dialog.querySelector("script")).toBeNull();
+        expect(dialog.querySelector("img")).toBeNull();
+        expect(
+            (window as unknown as { hacked?: boolean }).hacked,
+        ).toBeUndefined();
+        const link = within(dialog).queryByRole("link", { name: "click" });
+        expect(link?.getAttribute("href") ?? "").not.toMatch(/^javascript:/i);
+    });
+
+    it("shows a clean description without generated release metadata", async () => {
+        supabaseMocks.assignmentsSelect.mockResolvedValue({
+            data: [
+                assignment("header-1", {
                     body: "A concise header description.\n\n---\n\nCommit: 292ca1c6abad3100a496a9976195d9900a945794\n\nIncluded headers:\n- `hardware/slaves/default/rt-radio-default.h`",
                 }),
             ],
@@ -173,23 +218,35 @@ describe("Home", () => {
         });
         renderHome();
 
-        await user.click(
-            await screen.findByRole("button", {
-                name: "Release details: Main Header Release",
-            }),
-        );
+        const { dialog } = await openDetails("Main Header Release");
 
-        const dialog = screen.getByRole("dialog");
         expect(
             within(dialog).getByRole("heading", { name: "Description" }),
         ).toBeInTheDocument();
         expect(
-            within(dialog).getByText("A concise header description."),
+            await within(dialog).findByText("A concise header description."),
         ).toBeInTheDocument();
         expect(within(dialog).queryByText(/Commit:|Included headers:/)).toBeNull();
     });
 
-    it("does not query headers when the user has no assignments", async () => {
+    it("does not show headers the user cannot read", async () => {
+        supabaseMocks.assignmentsSelect.mockResolvedValue({
+            data: [{ headers: null }, assignment("header-1")],
+            error: null,
+        });
+        renderHome();
+
+        expect(
+            await screen.findByRole("heading", {
+                name: "Main Header Release",
+            }),
+        ).toBeInTheDocument();
+        expect(screen.getAllByRole("button", { name: "Download" })).toHaveLength(
+            1,
+        );
+    });
+
+    it("shows the empty state when the user has no assignments", async () => {
         supabaseMocks.assignmentsSelect.mockResolvedValue({
             data: [],
             error: null,
@@ -202,57 +259,9 @@ describe("Home", () => {
             ),
         ).toBeInTheDocument();
         expect(supabaseMocks.from).toHaveBeenCalledOnce();
-        expect(supabaseMocks.headersIn).not.toHaveBeenCalled();
     });
 
-    it("shows a clear error state when assignments cannot be loaded", async () => {
-        const consoleError = vi
-            .spyOn(console, "error")
-            .mockImplementation(() => {});
-        const assignmentError = {
-            code: "PGRST116",
-            message: "Database unavailable",
-        };
-        supabaseMocks.assignmentsSelect.mockResolvedValue({
-            data: null,
-            error: assignmentError,
-        });
-        renderHome();
-
-        expect(await screen.findByRole("alert")).toHaveTextContent(
-            "We couldn't load your files. If the issue persists, contact the site administrator.",
-        );
-        expect(consoleError).toHaveBeenCalledWith(
-            "[RT-Radio] Loading assigned header releases failed",
-            assignmentError,
-        );
-        expect(supabaseMocks.headersIn).not.toHaveBeenCalled();
-    });
-
-    it("shows an error when header records cannot be loaded", async () => {
-        const consoleError = vi
-            .spyOn(console, "error")
-            .mockImplementation(() => {});
-        const headersError = {
-            code: "PGRST116",
-            message: "Header records unavailable",
-        };
-        supabaseMocks.headersIn.mockResolvedValue({
-            data: null,
-            error: headersError,
-        });
-        renderHome();
-
-        expect(await screen.findByRole("alert")).toHaveTextContent(
-            "We couldn't load your files.",
-        );
-        expect(consoleError).toHaveBeenCalledWith(
-            "[RT-Radio] Loading assigned header releases failed",
-            headersError,
-        );
-    });
-
-    it("treats a missing assignments response as an empty list", async () => {
+    it("treats a missing response as an empty list", async () => {
         supabaseMocks.assignmentsSelect.mockResolvedValue({
             data: null,
             error: null,
@@ -264,15 +273,37 @@ describe("Home", () => {
                 "No downloadable headers are assigned to your account yet. Ask an administrator to add them to your user_headers list.",
             ),
         ).toBeInTheDocument();
-        expect(supabaseMocks.headersIn).not.toHaveBeenCalled();
+    });
+
+    it("shows a clear error state when the headers cannot be loaded", async () => {
+        const consoleError = vi
+            .spyOn(console, "error")
+            .mockImplementation(() => {});
+        const loadError = {
+            code: "PGRST116",
+            message: "Database unavailable",
+        };
+        supabaseMocks.assignmentsSelect.mockResolvedValue({
+            data: null,
+            error: loadError,
+        });
+        renderHome();
+
+        expect(await screen.findByRole("alert")).toHaveTextContent(
+            "We couldn't load your files. If the issue persists, contact the site administrator.",
+        );
+        expect(consoleError).toHaveBeenCalledWith(
+            "[RT-Radio] Loading assigned header releases failed",
+            loadError,
+        );
     });
 
     it("shows an error when an assigned header has no cached release yet", async () => {
         const consoleError = vi
             .spyOn(console, "error")
             .mockImplementation(() => {});
-        supabaseMocks.headersIn.mockResolvedValue({
-            data: [{ id: "header-1", github_cache: null }],
+        supabaseMocks.assignmentsSelect.mockResolvedValue({
+            data: [{ headers: { id: "header-1", github_cache: null } }],
             error: null,
         });
         renderHome();
@@ -290,8 +321,8 @@ describe("Home", () => {
         const consoleError = vi
             .spyOn(console, "error")
             .mockImplementation(() => {});
-        supabaseMocks.headersIn.mockResolvedValue({
-            data: [{ id: 7, github_cache: release() }],
+        supabaseMocks.assignmentsSelect.mockResolvedValue({
+            data: [{ headers: { id: 7, github_cache: release() } }],
             error: null,
         });
         renderHome();
@@ -309,8 +340,10 @@ describe("Home", () => {
         const consoleError = vi
             .spyOn(console, "error")
             .mockImplementation(() => {});
-        supabaseMocks.headersIn.mockResolvedValue({
-            data: [{ id: "header-1", github_cache: { tag_name: 5 } }],
+        supabaseMocks.assignmentsSelect.mockResolvedValue({
+            data: [
+                { headers: { id: "header-1", github_cache: { tag_name: 5 } } },
+            ],
             error: null,
         });
         renderHome();
@@ -325,10 +358,9 @@ describe("Home", () => {
     });
 
     it("shows fallbacks when descriptions, dates, and assets are unavailable", async () => {
-        const user = userEvent.setup();
-        supabaseMocks.headersIn.mockResolvedValue({
+        supabaseMocks.assignmentsSelect.mockResolvedValue({
             data: [
-                headerRow("header-1", {
+                assignment("header-1", {
                     name: "Bare Header Release",
                     body: "   ",
                     published_at: "not-a-date",
@@ -339,13 +371,8 @@ describe("Home", () => {
         });
         renderHome();
 
-        await user.click(
-            await screen.findByRole("button", {
-                name: "Release details: Bare Header Release",
-            }),
-        );
+        const { user, dialog } = await openDetails("Bare Header Release");
 
-        const dialog = screen.getByRole("dialog");
         expect(within(dialog).getByText("No description was provided."))
             .toBeInTheDocument();
         expect(within(dialog).getByText("No files are attached to this release."))

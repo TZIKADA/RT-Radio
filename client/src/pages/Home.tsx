@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { Button, Card, Col, Container, Modal, Row } from "react-bootstrap";
 import AppControls from "../components/AppControls";
 import AdminErrorAlert from "../components/AdminErrorAlert";
@@ -6,6 +6,10 @@ import { useTranslation } from "../components/LanguageProvider";
 import { parseGitHubRelease, type GitHubRelease } from "../lib/github-releases";
 import { logAppError } from "../lib/errors";
 import { supabase } from "../lib/supabase";
+
+// The Markdown renderer is only needed once a release dialog is opened, so it
+// is split out of the main bundle to keep the first load fast.
+const ReleaseNotes = lazy(() => import("../components/ReleaseNotes"));
 
 // Release metadata is cached in `headers.github_cache` (refreshed by the
 // release workflows), so the client never has to call the rate-limited
@@ -30,6 +34,15 @@ function parseHeaderRecord(value: unknown): AssignedHeader {
     }
 
     return { id: value.id, release: parseGitHubRelease(value.github_cache) };
+}
+
+// An assignment embeds its header as one object (many-to-one). A header the
+// user cannot read comes back as null and is skipped.
+function embeddedHeaders(assignment: unknown): unknown[] {
+    if (typeof assignment !== "object" || assignment === null) return [];
+    const embedded = (assignment as { headers?: unknown }).headers;
+    if (Array.isArray(embedded)) return embedded;
+    return embedded ? [embedded] : [];
 }
 
 function formatFileSize(size: number, language: string) {
@@ -86,26 +99,18 @@ export default function Home() {
             setHeaders([]);
 
             try {
+                // One round trip: each assignment embeds its header row
+                // (user_headers.header_id -> headers.id).
                 const { data: assignments, error: assignmentsError } =
-                    await supabase.from("user_headers").select("header_id");
+                    await supabase
+                        .from("user_headers")
+                        .select("headers(id,github_cache)");
 
                 if (assignmentsError) throw assignmentsError;
 
-                const headerIds = (assignments ?? []).map(
-                    (assignment) => assignment.header_id,
-                );
-                if (headerIds.length === 0) return;
-
-                const { data: headerRows, error: headersError } = await supabase
-                    .from("headers")
-                    .select("id,github_cache")
-                    .in("id", headerIds);
-
-                if (headersError) throw headersError;
-
-                const assignedHeaders = (headerRows ?? []).map(
-                    parseHeaderRecord,
-                );
+                const assignedHeaders = ((assignments ?? []) as unknown[])
+                    .flatMap(embeddedHeaders)
+                    .map(parseHeaderRecord);
 
                 if (active) setHeaders(assignedHeaders);
             } catch (loadError) {
@@ -236,9 +241,33 @@ export default function Home() {
                             </dl>
 
                             <h3 className="h6 fw-bold">{t("description")}</h3>
-                            <div className="release-description mb-4" dir="auto">
-                                {selectedHeader.release.description ||
-                                    t("noReleaseDescription")}
+                            <div className="mb-4">
+                                {selectedHeader.release.description ? (
+                                    <Suspense
+                                        fallback={
+                                            <div
+                                                className="release-description release-description-plain"
+                                                dir="auto"
+                                            >
+                                                {
+                                                    selectedHeader.release
+                                                        .description
+                                                }
+                                            </div>
+                                        }
+                                    >
+                                        <ReleaseNotes>
+                                            {selectedHeader.release.description}
+                                        </ReleaseNotes>
+                                    </Suspense>
+                                ) : (
+                                    <div
+                                        className="release-description"
+                                        dir="auto"
+                                    >
+                                        {t("noReleaseDescription")}
+                                    </div>
+                                )}
                             </div>
 
                             <h3 className="h6 fw-bold">{t("releaseFiles")}</h3>
