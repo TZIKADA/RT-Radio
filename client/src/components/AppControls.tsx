@@ -1,5 +1,6 @@
 import { Dropdown, ThemeProvider } from "react-bootstrap";
-import { Link } from "react-router";
+import { Link, useNavigate } from "react-router";
+import { logAppError } from "../lib/errors";
 import { useAuth } from "../auth/useAuth";
 import { useTranslation, type Language } from "./LanguageProvider";
 import ThemeToggle from "./ToggleTheme";
@@ -8,6 +9,7 @@ const languages: Language[] = ["en", "he", "ru", "ar"];
 
 export default function AppControls() {
     const { session } = useAuth();
+    const navigate = useNavigate();
     const { language, languageNames, setLanguage, t } = useTranslation();
     const textDirection =
         language === "he" || language === "ar" ? "rtl" : "ltr";
@@ -36,6 +38,21 @@ export default function AppControls() {
                   icon: "bi-question-circle",
               },
           ];
+
+    async function logout() {
+        // Loaded on demand so rendering the menu never requires the Supabase
+        // client to be configured (e.g. in component tests).
+        const { supabase } = await import("../lib/supabase");
+        try {
+            const { error } = await supabase.auth.signOut();
+            if (error) throw error;
+        } catch (error) {
+            // Fall back to clearing only this browser's session.
+            logAppError("Signing out failed", error);
+            await supabase.auth.signOut({ scope: "local" }).catch(() => {});
+        }
+        navigate("/login", { replace: true });
+    }
 
     return (
         <ThemeProvider dir={textDirection}>
@@ -84,6 +101,25 @@ export default function AppControls() {
                                     dir={textDirection}
                                 >
                                     {t("accountSettings")}
+                                </span>
+                            </Dropdown.Item>
+                        )}
+                        {session && (
+                            <Dropdown.Item
+                                as="button"
+                                type="button"
+                                className="app-menu-item"
+                                onClick={() => void logout()}
+                            >
+                                <i
+                                    className="bi bi-box-arrow-right app-menu-item-icon"
+                                    aria-hidden="true"
+                                />
+                                <span
+                                    className="app-menu-item-label"
+                                    dir={textDirection}
+                                >
+                                    {t("logout")}
                                 </span>
                             </Dropdown.Item>
                         )}

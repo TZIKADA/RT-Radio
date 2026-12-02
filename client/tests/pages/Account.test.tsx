@@ -8,10 +8,18 @@ import { AuthContext } from "../../src/auth/auth-context";
 
 const supabaseMocks = vi.hoisted(() => ({
     updateUser: vi.fn(),
+    signOut: vi.fn(),
+    rpc: vi.fn(),
 }));
 
 vi.mock("../../src/lib/supabase", () => ({
-    supabase: { auth: { updateUser: supabaseMocks.updateUser } },
+    supabase: {
+        auth: {
+            updateUser: supabaseMocks.updateUser,
+            signOut: supabaseMocks.signOut,
+        },
+        rpc: supabaseMocks.rpc,
+    },
 }));
 
 describe("Account", () => {
@@ -21,6 +29,8 @@ describe("Account", () => {
 
     beforeEach(() => {
         supabaseMocks.updateUser.mockResolvedValue({ error: null });
+        supabaseMocks.signOut.mockResolvedValue({ error: null });
+        supabaseMocks.rpc.mockResolvedValue({ error: null });
     });
 
     function renderAccount() {
@@ -161,6 +171,69 @@ describe("Account", () => {
         expect(consoleError).toHaveBeenCalledWith(
             "[RT-Radio] Updating account password failed",
             updateError,
+        );
+    });
+
+    it("deletes the account after confirmation and signs out locally", async () => {
+        const user = userEvent.setup();
+        renderAccount();
+
+        await user.click(
+            screen.getByRole("button", { name: "Delete account" }),
+        );
+        expect(supabaseMocks.rpc).not.toHaveBeenCalled();
+
+        await user.click(
+            await screen.findByRole("button", {
+                name: "Yes, delete my account",
+            }),
+        );
+
+        expect(supabaseMocks.rpc).toHaveBeenCalledWith("delete_own_account");
+        await vi.waitFor(() =>
+            expect(supabaseMocks.signOut).toHaveBeenCalledWith({
+                scope: "local",
+            }),
+        );
+    });
+
+    it("does not delete the account when the dialog is cancelled", async () => {
+        const user = userEvent.setup();
+        renderAccount();
+
+        await user.click(
+            screen.getByRole("button", { name: "Delete account" }),
+        );
+        await user.click(await screen.findByRole("button", { name: "Cancel" }));
+
+        expect(supabaseMocks.rpc).not.toHaveBeenCalled();
+    });
+
+    it("shows a support link when deleting the account fails", async () => {
+        const user = userEvent.setup();
+        const consoleError = vi
+            .spyOn(console, "error")
+            .mockImplementation(() => {});
+        const deleteError = new Error("Delete failed");
+        supabaseMocks.rpc.mockResolvedValue({ error: deleteError });
+        renderAccount();
+
+        await user.click(
+            screen.getByRole("button", { name: "Delete account" }),
+        );
+        await user.click(
+            await screen.findByRole("button", {
+                name: "Yes, delete my account",
+            }),
+        );
+
+        expect(await screen.findByRole("alert")).toHaveTextContent(
+            "We couldn't complete that request. Please try again.",
+        );
+        expect(supabaseMocks.signOut).not.toHaveBeenCalled();
+        expect(consoleError).toHaveBeenCalledWith(
+            "[RT-Radio] Deleting account failed",
+            deleteError,
         );
     });
 });

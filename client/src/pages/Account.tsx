@@ -1,5 +1,6 @@
 import { useState, type SubmitEvent } from "react";
-import { Alert, Button, Card, Container, Form } from "react-bootstrap";
+import { Alert, Button, Card, Container, Form, Modal } from "react-bootstrap";
+import { useNavigate } from "react-router";
 import { MIN_PASSWORD_LENGTH } from "../auth/auth";
 import { supabase } from "../lib/supabase";
 import { useAuth } from "../auth/useAuth";
@@ -11,6 +12,7 @@ import { logAppError } from "../lib/errors";
 export default function Account() {
     const { session } = useAuth();
     const { t } = useTranslation();
+    const navigate = useNavigate();
     const [email, setEmail] = useState(session?.user.email ?? "");
     const [emailError, setEmailError] = useState<string | null>(null);
     const [emailMessage, setEmailMessage] = useState<string | null>(null);
@@ -20,6 +22,9 @@ export default function Account() {
         useState(false);
     const [passwordMessage, setPasswordMessage] = useState<string | null>(null);
     const [passwordBusy, setPasswordBusy] = useState(false);
+    const [showDelete, setShowDelete] = useState(false);
+    const [deleteBusy, setDeleteBusy] = useState(false);
+    const [deleteError, setDeleteError] = useState<string | null>(null);
 
     async function updateEmail(event: SubmitEvent<HTMLFormElement>) {
         event.preventDefault();
@@ -78,6 +83,23 @@ export default function Account() {
             setPasswordError(t("requestFailed"));
         } finally {
             setPasswordBusy(false);
+        }
+    }
+
+    async function deleteAccount() {
+        setDeleteError(null);
+        setDeleteBusy(true);
+        try {
+            const { error } = await supabase.rpc("delete_own_account");
+            if (error) throw error;
+
+            // The user no longer exists server-side; drop the local session.
+            await supabase.auth.signOut({ scope: "local" }).catch(() => {});
+            navigate("/login", { replace: true });
+        } catch (deleteFailure) {
+            logAppError("Deleting account failed", deleteFailure);
+            setDeleteError(t("requestFailed"));
+            setDeleteBusy(false);
         }
     }
 
@@ -186,7 +208,61 @@ export default function Account() {
                         </Form>
                     </Card.Body>
                 </Card>
+
+                <Card className="shadow-sm border-danger mt-4">
+                    <Card.Body className="p-4">
+                        <Card.Title as="h2" className="h5 mb-3 text-danger">
+                            {t("deleteAccount")}
+                        </Card.Title>
+                        <p className="text-muted mb-4">
+                            {t("deleteAccountHelp")}
+                        </p>
+                        <Button
+                            variant="danger"
+                            onClick={() => {
+                                setDeleteError(null);
+                                setShowDelete(true);
+                            }}
+                        >
+                            {t("deleteAccount")}
+                        </Button>
+                    </Card.Body>
+                </Card>
             </main>
+
+            <Modal
+                show={showDelete}
+                onHide={() => !deleteBusy && setShowDelete(false)}
+                centered
+            >
+                <Modal.Header closeButton={!deleteBusy}>
+                    <Modal.Title as="h2" className="h5">
+                        {t("deleteAccount")}
+                    </Modal.Title>
+                </Modal.Header>
+                <Modal.Body>
+                    {deleteError && <AdminErrorAlert message={deleteError} />}
+                    {t("deleteAccountConfirm")}
+                </Modal.Body>
+                <Modal.Footer>
+                    <Button
+                        variant="secondary"
+                        onClick={() => setShowDelete(false)}
+                        disabled={deleteBusy}
+                    >
+                        {t("cancel")}
+                    </Button>
+                    <Button
+                        variant="danger"
+                        onClick={() => void deleteAccount()}
+                        disabled={deleteBusy}
+                    >
+                        {deleteBusy
+                            ? t("deleting")
+                            : t("confirmDeleteAccount")}
+                    </Button>
+                </Modal.Footer>
+            </Modal>
         </Container>
     );
 }
