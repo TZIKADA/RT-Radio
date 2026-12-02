@@ -69,9 +69,13 @@ jobs:
           # Keep one database row per folder, pointing at its highest version.
           # (Highest semver, not newest publish time: publish times can tie or
           # be out of order after a backfill.)
-          RELEASE_APIS="$(
-            gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
-              | jq -s --arg repo "$GH_REPO" '
+          #
+          # The trimmed release objects (stored in headers.github_cache) go to a
+          # file, because they can be too large to pass as command arguments;
+          # RELEASE_APIS keeps only folder/version/github_api.
+          RELEASES_FILE="$(mktemp)"
+          gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
+            | jq -s --arg repo "$GH_REPO" '
                   [
                     .[][]?
                     | select(.draft == false and (.published_at | type == "string"))
@@ -81,14 +85,23 @@ jobs:
                     | {
                         folder: $m.folder,
                         version: ($m.v | split(".") | map(tonumber)),
-                        github_api: "https://api.github.com/repos/\($repo)/releases/tags/\($tag)"
+                        github_api: "https://api.github.com/repos/\($repo)/releases/tags/\($tag)",
+                        # Only the fields the website uses, in the GitHub API shape.
+                        release: {
+                          name,
+                          tag_name,
+                          body,
+                          published_at,
+                          zipball_url,
+                          assets: [.assets[] | {name, size, content_type, browser_download_url}]
+                        }
                       }
                   ]
                   | sort_by(.version)
                   | group_by(.folder)
                   | map(last)
-                '
-          )"
+                ' > "$RELEASES_FILE"
+          RELEASE_APIS="$(jq -c 'map(del(.release))' "$RELEASES_FILE")"
 
           # Safety net: an empty list would make the plan below delete every row.
           if [[ "$(jq 'length' <<< "$RELEASE_APIS")" -eq 0 ]]; then
@@ -127,10 +140,12 @@ jobs:
           fi
 
           # Rows are updated in place (not deleted and re-inserted) so their ids
-          # stay stable for anything that references them.
+          # stay stable for anything that references them. Every surviving row
+          # also gets its github_cache rewritten, so edited release notes and
+          # rows that predate the cache are repaired on each run.
           SYNC_PLAN="$(jq -cn \
             --argjson rows "$EXISTING_ROWS" \
-            --argjson desired "$RELEASE_APIS" '
+            --slurpfile desired "$RELEASES_FILE" '
               def folder:
                 try (
                   .github_api
@@ -138,16 +153,17 @@ jobs:
                 ) catch null;
 
               [
-                $desired[] as $target
+                $desired[0][] as $target
                 | ([$rows[] | select(folder == $target.folder)] | sort_by(.id)) as $matches
                 | if ($matches | length) == 0 then
-                    {action: "insert", github_api: $target.github_api}
+                    {action: "insert", github_api: $target.github_api, github_cache: $target.release}
                   else
                     (
                       {
                         action: (if $matches[0].github_api == $target.github_api then "keep" else "update" end),
                         id: $matches[0].id,
-                        github_api: $target.github_api
+                        github_api: $target.github_api,
+                        github_cache: $target.release
                       },
                       ($matches[1:][] | {action: "delete", id: .id})
                     )
@@ -158,34 +174,36 @@ jobs:
                 $rows[] as $row
                 | ($row | folder) as $row_folder
                 | select($row_folder != null)
-                | select(([$desired[].folder] | index($row_folder)) == null)
+                | select(([$desired[0][].folder] | index($row_folder)) == null)
                 | {action: "delete", id: $row.id}
               ]
             ')"
 
-          NEW_ROWS="$(jq -c '[.[] | select(.action == "insert") | {github_api}]' <<< "$SYNC_PLAN")"
-          if [[ "$(jq 'length' <<< "$NEW_ROWS")" -gt 0 ]]; then
+          # Payloads go through files (--data @file): with release notes inside
+          # they can exceed the command-line argument size limit.
+          NEW_ROWS_FILE="$(mktemp)"
+          jq -c '[.[] | select(.action == "insert") | {github_api, github_cache}]' \
+            <<< "$SYNC_PLAN" > "$NEW_ROWS_FILE"
+          if [[ "$(jq 'length' "$NEW_ROWS_FILE")" -gt 0 ]]; then
             supa POST "$REST_HEADERS_URL" \
               -H "Content-Type: application/json" \
               -H "Prefer: return=minimal" \
-              --data "$NEW_ROWS" >/dev/null
+              --data @"$NEW_ROWS_FILE" >/dev/null
           fi
 
-          mapfile -t UPDATES < <(jq -r \
-            '.[] | select(.action == "update") | [.id, .github_api] | @tsv' \
-            <<< "$SYNC_PLAN")
-          for update in "${UPDATES[@]}"; do
-            IFS=$'\t' read -r id github_api <<< "$update"
+          while IFS= read -r update; do
+            id="$(jq -r '.id' <<< "$update")"
             if [[ ! "$id" =~ ^[A-Za-z0-9_-]+$ ]]; then
               echo "::error::Unexpected id format in headers table."
               exit 1
             fi
-            payload="$(jq -cn --arg github_api "$github_api" '{github_api: $github_api}')"
+            payload_file="$(mktemp)"
+            jq -c '{github_api, github_cache}' <<< "$update" > "$payload_file"
             supa PATCH "$REST_HEADERS_URL?id=eq.$id" \
               -H "Content-Type: application/json" \
               -H "Prefer: return=minimal" \
-              --data "$payload" >/dev/null
-          done
+              --data @"$payload_file" >/dev/null
+          done < <(jq -c '.[] | select(.action == "update" or .action == "keep")' <<< "$SYNC_PLAN")
 
           mapfile -t STALE_IDS < <(jq -r \
             '.[] | select(.action == "delete") | .id' <<< "$SYNC_PLAN")
@@ -202,4 +220,4 @@ jobs:
               -H "Prefer: return=minimal" >/dev/null
           done
 
-          echo "Supabase headers synced: $(jq 'length' <<< "$RELEASE_APIS") folders, ${#STALE_IDS[@]} stale rows removed."
+          echo "Supabase headers synced: $(jq 'length' <<< "$RELEASE_APIS") folders (release cache refreshed), ${#STALE_IDS[@]} stale rows removed."
