@@ -37,7 +37,7 @@ export default function ThemeToggle() {
     return (
         <Button
             variant="outline-secondary"
-            className="app-control-button"
+            className="app-control-button theme-toggle-btn"
             aria-label={t(theme === "dark" ? "switchToLight" : "switchToDark")}
             onClick={toggle}
         >
