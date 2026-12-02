@@ -8,7 +8,7 @@ const supabaseMocks = vi.hoisted(() => ({
     assignmentsSelect: vi.fn(),
     headersSelect: vi.fn(),
     headersIn: vi.fn(),
-    githubFetch: vi.fn(),
+    fetch: vi.fn(),
 }));
 
 vi.mock("../../src/lib/supabase", () => ({
@@ -17,37 +17,37 @@ vi.mock("../../src/lib/supabase", () => ({
 
 import Home from "../../src/pages/Home";
 
-const API_URL = "https://api.github.com/repos/example/main-header/releases/latest";
-
-function releaseResponse(overrides: Record<string, unknown> = {}) {
+// A cached copy of the GitHub "release" API response.
+function release(overrides: Record<string, unknown> = {}) {
     return {
-        ok: true,
-        status: 200,
-        json: async () => ({
-            name: "Main Header Release",
-            tag_name: "v1.2.0",
-            body: "Fixes\n- updates the main header",
-            published_at: "2025-03-01T10:00:00Z",
-            zipball_url:
-                "https://api.github.com/repos/example/main-header/zipball/v1.2.0",
-            assets: [
-                {
-                    name: "main-header.bin",
-                    size: 2048,
-                    content_type: "application/octet-stream",
-                    browser_download_url:
-                        "https://github.com/example/main-header/releases/download/v1.2.0/main-header.bin",
-                },
-            ],
-            ...overrides,
-        }),
+        name: "Main Header Release",
+        tag_name: "v1.2.0",
+        body: "Fixes\n- updates the main header",
+        published_at: "2025-03-01T10:00:00Z",
+        zipball_url:
+            "https://api.github.com/repos/example/main-header/zipball/v1.2.0",
+        assets: [
+            {
+                name: "main-header.bin",
+                size: 2048,
+                content_type: "application/octet-stream",
+                browser_download_url:
+                    "https://github.com/example/main-header/releases/download/v1.2.0/main-header.bin",
+            },
+        ],
+        ...overrides,
     };
+}
+
+// A `headers` row whose github_cache holds the cached release.
+function headerRow(id: string, overrides: Record<string, unknown> = {}) {
+    return { id, github_cache: release(overrides) };
 }
 
 describe("Home", () => {
     beforeEach(() => {
         vi.clearAllMocks();
-        vi.stubGlobal("fetch", supabaseMocks.githubFetch);
+        vi.stubGlobal("fetch", supabaseMocks.fetch);
 
         const headersQuery = {
             select: supabaseMocks.headersSelect,
@@ -64,10 +64,9 @@ describe("Home", () => {
         });
         supabaseMocks.headersSelect.mockReturnValue(headersQuery);
         supabaseMocks.headersIn.mockResolvedValue({
-            data: [{ id: "header-1", github_api: API_URL }],
+            data: [headerRow("header-1")],
             error: null,
         });
-        supabaseMocks.githubFetch.mockResolvedValue(releaseResponse());
     });
 
     afterEach(() => {
@@ -83,7 +82,7 @@ describe("Home", () => {
         );
     }
 
-    it("loads assigned releases and shows release information and downloads", async () => {
+    it("loads cached releases from headers and shows release information and downloads", async () => {
         const user = userEvent.setup();
         supabaseMocks.assignmentsSelect.mockResolvedValue({
             data: [{ header_id: "header-1" }, { header_id: "header-2" }],
@@ -91,26 +90,17 @@ describe("Home", () => {
         });
         supabaseMocks.headersIn.mockResolvedValue({
             data: [
-                { id: "header-1", github_api: API_URL },
-                {
-                    id: "header-2",
-                    github_api:
-                        "https://api.github.com/repos/example/alternate/releases/latest",
-                },
-            ],
-            error: null,
-        });
-        supabaseMocks.githubFetch
-            .mockResolvedValueOnce(releaseResponse())
-            .mockResolvedValueOnce(
-                releaseResponse({
+                headerRow("header-1"),
+                headerRow("header-2", {
                     name: "Alternate Header Release",
                     tag_name: "v2.0.0",
                     zipball_url:
                         "https://api.github.com/repos/example/alternate/zipball/v2.0.0",
                     assets: [],
                 }),
-            );
+            ],
+            error: null,
+        });
         renderHome();
 
         expect(
@@ -127,18 +117,14 @@ describe("Home", () => {
         );
         expect(supabaseMocks.from).toHaveBeenNthCalledWith(2, "headers");
         expect(supabaseMocks.headersSelect).toHaveBeenCalledWith(
-            "id,github_api",
+            "id,github_cache",
         );
         expect(supabaseMocks.headersIn).toHaveBeenCalledWith("id", [
             "header-1",
             "header-2",
         ]);
-        expect(supabaseMocks.githubFetch).toHaveBeenCalledWith(
-            new URL(API_URL),
-            expect.objectContaining({
-                headers: { Accept: "application/vnd.github+json" },
-            }),
-        );
+        // The GitHub API must no longer be called from the browser.
+        expect(supabaseMocks.fetch).not.toHaveBeenCalled();
 
         const downloadButtons = screen.getAllByRole("button", {
             name: "Download",
@@ -177,11 +163,14 @@ describe("Home", () => {
 
     it("shows a clean description without generated release metadata", async () => {
         const user = userEvent.setup();
-        supabaseMocks.githubFetch.mockResolvedValue(
-            releaseResponse({
-                body: "A concise header description.\n\n---\n\nCommit: 292ca1c6abad3100a496a9976195d9900a945794\n\nIncluded headers:\n- `hardware/slaves/default/rt-radio-default.h`",
-            }),
-        );
+        supabaseMocks.headersIn.mockResolvedValue({
+            data: [
+                headerRow("header-1", {
+                    body: "A concise header description.\n\n---\n\nCommit: 292ca1c6abad3100a496a9976195d9900a945794\n\nIncluded headers:\n- `hardware/slaves/default/rt-radio-default.h`",
+                }),
+            ],
+            error: null,
+        });
         renderHome();
 
         await user.click(
@@ -200,7 +189,7 @@ describe("Home", () => {
         expect(within(dialog).queryByText(/Commit:|Included headers:/)).toBeNull();
     });
 
-    it("does not fetch release rows when the user has no assignments", async () => {
+    it("does not query headers when the user has no assignments", async () => {
         supabaseMocks.assignmentsSelect.mockResolvedValue({
             data: [],
             error: null,
@@ -214,29 +203,6 @@ describe("Home", () => {
         ).toBeInTheDocument();
         expect(supabaseMocks.from).toHaveBeenCalledOnce();
         expect(supabaseMocks.headersIn).not.toHaveBeenCalled();
-        expect(supabaseMocks.githubFetch).not.toHaveBeenCalled();
-    });
-
-    it("reuses release metadata when assigned headers share an API URL", async () => {
-        supabaseMocks.assignmentsSelect.mockResolvedValue({
-            data: [{ header_id: "header-1" }, { header_id: "header-2" }],
-            error: null,
-        });
-        supabaseMocks.headersIn.mockResolvedValue({
-            data: [
-                { id: "header-1", github_api: API_URL },
-                { id: "header-2", github_api: API_URL },
-            ],
-            error: null,
-        });
-        renderHome();
-
-        expect(
-            await screen.findAllByRole("heading", {
-                name: "Main Header Release",
-            }),
-        ).toHaveLength(2);
-        expect(supabaseMocks.githubFetch).toHaveBeenCalledOnce();
     });
 
     it("shows a clear error state when assignments cannot be loaded", async () => {
@@ -260,7 +226,7 @@ describe("Home", () => {
             "[RT-Radio] Loading assigned header releases failed",
             assignmentError,
         );
-        expect(supabaseMocks.githubFetch).not.toHaveBeenCalled();
+        expect(supabaseMocks.headersIn).not.toHaveBeenCalled();
     });
 
     it("shows an error when header records cannot be loaded", async () => {
@@ -284,7 +250,6 @@ describe("Home", () => {
             "[RT-Radio] Loading assigned header releases failed",
             headersError,
         );
-        expect(supabaseMocks.githubFetch).not.toHaveBeenCalled();
     });
 
     it("treats a missing assignments response as an empty list", async () => {
@@ -302,31 +267,12 @@ describe("Home", () => {
         expect(supabaseMocks.headersIn).not.toHaveBeenCalled();
     });
 
-    it("shows an error when GitHub cannot return a release", async () => {
-        const consoleError = vi
-            .spyOn(console, "error")
-            .mockImplementation(() => {});
-        supabaseMocks.githubFetch.mockResolvedValue({
-            ok: false,
-            status: 403,
-        });
-        renderHome();
-
-        expect(await screen.findByRole("alert")).toHaveTextContent(
-            "We couldn't load your files. If the issue persists, contact the site administrator.",
-        );
-        expect(consoleError).toHaveBeenCalledWith(
-            "[RT-Radio] Loading assigned header releases failed",
-            new Error("GitHub API request failed with status 403."),
-        );
-    });
-
-    it("reports invalid header rows instead of requesting their releases", async () => {
+    it("shows an error when an assigned header has no cached release yet", async () => {
         const consoleError = vi
             .spyOn(console, "error")
             .mockImplementation(() => {});
         supabaseMocks.headersIn.mockResolvedValue({
-            data: [{ id: 7, github_api: API_URL }],
+            data: [{ id: "header-1", github_cache: null }],
             error: null,
         });
         renderHome();
@@ -336,21 +282,61 @@ describe("Home", () => {
         );
         expect(consoleError).toHaveBeenCalledWith(
             "[RT-Radio] Loading assigned header releases failed",
-            new Error("Assigned header has invalid GitHub release metadata."),
+            new Error("Assigned header header-1 has no cached release."),
         );
-        expect(supabaseMocks.githubFetch).not.toHaveBeenCalled();
+    });
+
+    it("reports invalid header rows", async () => {
+        const consoleError = vi
+            .spyOn(console, "error")
+            .mockImplementation(() => {});
+        supabaseMocks.headersIn.mockResolvedValue({
+            data: [{ id: 7, github_cache: release() }],
+            error: null,
+        });
+        renderHome();
+
+        expect(await screen.findByRole("alert")).toHaveTextContent(
+            "We couldn't load your files.",
+        );
+        expect(consoleError).toHaveBeenCalledWith(
+            "[RT-Radio] Loading assigned header releases failed",
+            new Error("Assigned header has an invalid format."),
+        );
+    });
+
+    it("reports cached releases with invalid metadata", async () => {
+        const consoleError = vi
+            .spyOn(console, "error")
+            .mockImplementation(() => {});
+        supabaseMocks.headersIn.mockResolvedValue({
+            data: [{ id: "header-1", github_cache: { tag_name: 5 } }],
+            error: null,
+        });
+        renderHome();
+
+        expect(await screen.findByRole("alert")).toHaveTextContent(
+            "We couldn't load your files.",
+        );
+        expect(consoleError).toHaveBeenCalledWith(
+            "[RT-Radio] Loading assigned header releases failed",
+            new Error("Cached release has invalid release metadata."),
+        );
     });
 
     it("shows fallbacks when descriptions, dates, and assets are unavailable", async () => {
         const user = userEvent.setup();
-        supabaseMocks.githubFetch.mockResolvedValue(
-            releaseResponse({
-                name: "Bare Header Release",
-                body: "   ",
-                published_at: "not-a-date",
-                assets: [],
-            }),
-        );
+        supabaseMocks.headersIn.mockResolvedValue({
+            data: [
+                headerRow("header-1", {
+                    name: "Bare Header Release",
+                    body: "   ",
+                    published_at: "not-a-date",
+                    assets: [],
+                }),
+            ],
+            error: null,
+        });
         renderHome();
 
         await user.click(

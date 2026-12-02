@@ -17,8 +17,8 @@ The client-side of the server where users can get their personalized header for 
 ## Testing
 
 Run the automated test suite once with `npm test`, or use `npm run test:watch`
-while developing. Tests run in jsdom and mock Supabase and GitHub API calls, so
-they do not require project credentials or make network requests. Test files
+while developing. Tests run in jsdom and mock Supabase, so they do not require project
+credentials or make network requests. Test files
 are collected in `tests/`,
 grouped into `app/`, `auth/`, `components/`, `pages/`, and `lib/`.
 
@@ -29,7 +29,8 @@ grouped into `app/`, `auth/`, `components/`, `pages/`, and `lib/`.
     - Optionally provide a phone number for account metadata.
 3. **Sign in**
     - The home page reads assigned header IDs from `user_headers` and their
-      GitHub release API URLs from `headers.github_api`.
+      cached GitHub release metadata from `headers.github_cache`. The browser
+      never calls the GitHub API.
     - Cards show the GitHub release title. The info dialog includes its notes,
       tag, release date, and uploaded assets; the card download link downloads
       the release source ZIP.
@@ -42,7 +43,7 @@ grouped into `app/`, `auth/`, `components/`, `pages/`, and `lib/`.
       and remembers a language selected from the language menu.
 
 The app relies on row-level security policies for `user_headers` and `headers`
-to restrict the list of assigned headers and their GitHub API URLs.
-Each `headers.github_api` value can point to the public latest-release endpoint
-or a specific tag endpoint, such as
-`https://api.github.com/repos/OWNER/REPO/releases/tags/FOLDER-v1.2.3`.
+to restrict the list of assigned headers and their release metadata.
+`headers.github_cache` is a trimmed copy of the GitHub release API response
+(name, tag, notes, publish date, source ZIP URL and assets), kept up to date by
+the `Sync Slave Headers to Supabase` workflow.

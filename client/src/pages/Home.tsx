@@ -3,32 +3,33 @@ import { Button, Card, Col, Container, Modal, Row } from "react-bootstrap";
 import AppControls from "../components/AppControls";
 import AdminErrorAlert from "../components/AdminErrorAlert";
 import { useTranslation } from "../components/LanguageProvider";
-import { fetchGitHubRelease, type GitHubRelease } from "../lib/github-releases";
+import { parseGitHubRelease, type GitHubRelease } from "../lib/github-releases";
 import { logAppError } from "../lib/errors";
 import { supabase } from "../lib/supabase";
 
-type HeaderRecord = {
+// Release metadata is cached in `headers.github_cache` (refreshed by the
+// release workflows), so the client never has to call the rate-limited
+// GitHub API.
+type AssignedHeader = {
     id: string;
-    github_api: string;
-};
-
-type AssignedHeader = HeaderRecord & {
     release: GitHubRelease;
 };
 
-function parseHeaderRecord(value: unknown): HeaderRecord {
+function parseHeaderRecord(value: unknown): AssignedHeader {
     if (
         typeof value !== "object" ||
         value === null ||
         !("id" in value) ||
         typeof value.id !== "string" ||
-        !("github_api" in value) ||
-        typeof value.github_api !== "string"
+        !("github_cache" in value)
     ) {
-        throw new Error("Assigned header has invalid GitHub release metadata.");
+        throw new Error("Assigned header has an invalid format.");
+    }
+    if (value.github_cache === null) {
+        throw new Error(`Assigned header ${value.id} has no cached release.`);
     }
 
-    return { id: value.id, github_api: value.github_api };
+    return { id: value.id, release: parseGitHubRelease(value.github_cache) };
 }
 
 function formatFileSize(size: number, language: string) {
@@ -77,7 +78,6 @@ export default function Home() {
     );
 
     useEffect(() => {
-        const controller = new AbortController();
         let active = true;
 
         async function loadHeaders() {
@@ -98,43 +98,17 @@ export default function Home() {
 
                 const { data: headerRows, error: headersError } = await supabase
                     .from("headers")
-                    .select("id,github_api")
+                    .select("id,github_cache")
                     .in("id", headerIds);
 
                 if (headersError) throw headersError;
 
-                const releasesByApi = new Map<
-                    string,
-                    Promise<GitHubRelease>
-                >();
-                const assignedHeaders = await Promise.all(
-                    (headerRows ?? []).map(async (record) => {
-                        const header = parseHeaderRecord(record);
-                        let releaseRequest = releasesByApi.get(
-                            header.github_api,
-                        );
-                        if (!releaseRequest) {
-                            releaseRequest = fetchGitHubRelease(
-                                header.github_api,
-                                controller.signal,
-                            );
-                            releasesByApi.set(
-                                header.github_api,
-                                releaseRequest,
-                            );
-                        }
-
-                        return {
-                            ...header,
-                            release: await releaseRequest,
-                        };
-                    }),
+                const assignedHeaders = (headerRows ?? []).map(
+                    parseHeaderRecord,
                 );
 
                 if (active) setHeaders(assignedHeaders);
             } catch (loadError) {
-                if (controller.signal.aborted) return;
-
                 logAppError(
                     "Loading assigned header releases failed",
                     loadError,
@@ -148,7 +122,6 @@ export default function Home() {
         void loadHeaders();
         return () => {
             active = false;
-            controller.abort();
         };
     }, []);
 

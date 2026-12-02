@@ -71,34 +71,11 @@ function parseAsset(value: unknown): GitHubReleaseAsset {
     };
 }
 
-export async function fetchGitHubRelease(
-    githubApi: string,
-    signal?: AbortSignal,
-): Promise<GitHubRelease> {
-    if (typeof githubApi !== "string") {
-        throw new Error("Header is missing its GitHub API URL.");
-    }
-
-    const apiUrl = new URL(githubApi);
-    if (
-        apiUrl.origin !== "https://api.github.com" ||
-        !/^\/repos\/[^/]+\/[^/]+\/releases\/(?:latest|tags\/[A-Za-z0-9_-]+-v\d+\.\d+\.\d+)\/?$/.test(
-            apiUrl.pathname,
-        )
-    ) {
-        throw new Error("Header has an invalid GitHub release API URL.");
-    }
-
-    const response = await fetch(apiUrl, {
-        cache: "no-cache",
-        headers: { Accept: "application/vnd.github+json" },
-        signal,
-    });
-    if (!response.ok) {
-        throw new Error(`GitHub API request failed with status ${response.status}.`);
-    }
-
-    const data: unknown = await response.json();
+/**
+ * Validates a GitHub "release" API object (as stored in the database cache)
+ * and converts it into the shape the UI uses.
+ */
+export function parseGitHubRelease(data: unknown): GitHubRelease {
     if (
         !isRecord(data) ||
         typeof data.tag_name !== "string" ||
@@ -108,7 +85,7 @@ export async function fetchGitHubRelease(
             typeof data.published_at !== "string") ||
         !Array.isArray(data.assets)
     ) {
-        throw new Error("GitHub API returned invalid release metadata.");
+        throw new Error("Cached release has invalid release metadata.");
     }
 
     const tag = data.tag_name;
