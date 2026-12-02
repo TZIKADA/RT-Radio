@@ -2,7 +2,7 @@ name: Client CI
 
 on:
   push:
-    branches: [main, client]
+    branches: [main]
     paths:
       - "client/**"
       - ".github/workflows/client-tests.yml"
