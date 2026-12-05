@@ -2,15 +2,14 @@ name: Slave Header Release
 
 # Each folder in hardware/slaves/ is an Arduino library. Bump `version=` in its
 # library.properties to release it: a folder whose version has no release yet
-# is zipped, test-built on ESP32 and published as <folder>-v<version>.
+# is zipped, test-built on ESP32 and published as <folder>-v<version>. The sync
+# job then copies each folder's latest release into Supabase for the website.
+# Run it by hand to refresh Supabase without releasing anything.
 on:
   push:
     branches: [main]
     paths: ["hardware/slaves/**"]
   workflow_dispatch:
-
-permissions:
-  contents: write
 
 concurrency:
   group: slave-header-release
@@ -18,6 +17,8 @@ concurrency:
 
 jobs:
   release:
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
@@ -81,3 +82,210 @@ jobs:
               --target "$GITHUB_SHA" --title "$lib" \
               --notes-file "hardware/slaves/$lib/README.md"
           done < "$RUNNER_TEMP/pending.txt"
+
+  sync:
+    name: Sync latest releases to Supabase
+    needs: release
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Sync latest releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          set -euo pipefail
+
+          if [[ -z "$SUPABASE_URL" || -z "$SUPABASE_SECRET_KEY" ]]; then
+            echo "::error::Configure SUPABASE_URL and SUPABASE_SECRET_KEY as repository Actions secrets."
+            exit 1
+          fi
+          if [[ "$SUPABASE_SECRET_KEY" != sb_secret_* ]]; then
+            echo "::error::SUPABASE_SECRET_KEY must be a Supabase secret API key, not a legacy JWT."
+            exit 1
+          fi
+
+          # Prints the response body on success; on failure prints the status
+          # code and body so the real error is visible in the Actions log.
+          # Only GETs are retried: retrying a write could apply it twice.
+          supa() { # usage: supa METHOD URL [curl args...]
+            local method="$1" url="$2"; shift 2
+            local out status extra=()
+            if [[ "$method" == "GET" ]]; then
+              extra=(-H "Accept-Profile: api" --retry 3 --retry-all-errors)
+            else
+              extra=(-H "Content-Profile: api")
+            fi
+            out="$(mktemp)"
+            status="$(curl --silent --show-error --max-time 30 --request "$method" "$url" \
+              -H "apikey: $SUPABASE_SECRET_KEY" \
+              "${extra[@]}" \
+              "$@" \
+              -o "$out" -w '%{http_code}')"
+            if [ "$status" -ge 400 ]; then
+              echo "::error::Supabase $method $url returned HTTP $status: $(cat "$out")" >&2
+              rm -f "$out"
+              exit 1
+            fi
+            cat "$out"
+            rm -f "$out"
+          }
+
+          # Keep one database row per folder, pointing at its highest version.
+          # (Highest semver, not newest publish time: publish times can tie or
+          # be out of order after a backfill.)
+          #
+          # The trimmed release objects (stored in headers.github_cache) go to a
+          # file, because they can be too large to pass as command arguments;
+          # RELEASE_APIS keeps only folder/version/github_api.
+          RELEASES_FILE="$(mktemp)"
+          gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
+            | jq -s --arg repo "$GH_REPO" '
+                  [
+                    .[][]?
+                    | select(.draft == false and (.published_at | type == "string"))
+                    | .tag_name as $tag
+                    | select($tag | test("^[A-Za-z0-9_-]+-v[0-9]+\\.[0-9]+\\.[0-9]+$"))
+                    | ($tag | capture("^(?<folder>[A-Za-z0-9_-]+)-v(?<v>[0-9]+\\.[0-9]+\\.[0-9]+)$")) as $m
+                    | {
+                        folder: $m.folder,
+                        version: ($m.v | split(".") | map(tonumber)),
+                        github_api: "https://api.github.com/repos/\($repo)/releases/tags/\($tag)",
+                        # Only the fields the website uses, in the GitHub API shape.
+                        release: {
+                          name,
+                          tag_name,
+                          body,
+                          published_at,
+                          assets: [.assets[] | {name, size, content_type, browser_download_url}]
+                        }
+                      }
+                  ]
+                  | sort_by(.version)
+                  | group_by(.folder)
+                  | map(last)
+                ' > "$RELEASES_FILE"
+          RELEASE_APIS="$(jq -c 'map(del(.release))' "$RELEASES_FILE")"
+
+          # Safety net: an empty list would make the plan below delete every row.
+          if [[ "$(jq 'length' <<< "$RELEASE_APIS")" -eq 0 ]]; then
+            echo "::error::No published slave releases found; refusing to modify the headers table."
+            exit 1
+          fi
+
+          API_PREFIX="https://api.github.com/repos/$GH_REPO/releases/tags/"
+          REST_HEADERS_URL="${SUPABASE_URL%/}/rest/v1/headers"
+          EXISTING_ROWS='[]'
+          OFFSET=0
+          PAGE_SIZE=1000
+
+          while true; do
+            PAGE="$(supa GET "$REST_HEADERS_URL" --get \
+              --data-urlencode "select=id,github_api" \
+              --data-urlencode "github_api=like.${API_PREFIX}*" \
+              --data-urlencode "order=id.asc" \
+              --data-urlencode "limit=$PAGE_SIZE" \
+              --data-urlencode "offset=$OFFSET")"
+            PAGE_COUNT="$(jq 'length' <<< "$PAGE")"
+            EXISTING_ROWS="$(jq -cn \
+              --argjson existing "$EXISTING_ROWS" \
+              --argjson page "$PAGE" \
+              '$existing + $page')"
+            if (( PAGE_COUNT < PAGE_SIZE )); then
+              break
+            fi
+            OFFSET=$((OFFSET + PAGE_SIZE))
+          done
+
+          if ! jq -e 'all(.[]; (.id | type == "string" or type == "number") and (.github_api | type == "string"))' \
+               <<< "$EXISTING_ROWS" >/dev/null; then
+            echo "::error::Unexpected row shape in headers table (id or github_api has the wrong type)."
+            exit 1
+          fi
+
+          # Rows are updated in place (not deleted and re-inserted) so their ids
+          # stay stable for anything that references them. Every surviving row
+          # also gets its github_cache rewritten, so edited release notes and
+          # rows that predate the cache are repaired on each run.
+          SYNC_PLAN="$(jq -cn \
+            --argjson rows "$EXISTING_ROWS" \
+            --slurpfile desired "$RELEASES_FILE" '
+              def folder:
+                try (
+                  .github_api
+                  | capture("/releases/tags/(?<folder>[A-Za-z0-9_-]+)-v[0-9]+\\.[0-9]+\\.[0-9]+$").folder
+                ) catch null;
+
+              [
+                $desired[0][] as $target
+                | ([$rows[] | select(folder == $target.folder)] | sort_by(.id)) as $matches
+                | if ($matches | length) == 0 then
+                    {action: "insert", github_api: $target.github_api, github_cache: $target.release}
+                  else
+                    (
+                      {
+                        action: (if $matches[0].github_api == $target.github_api then "keep" else "update" end),
+                        id: $matches[0].id,
+                        github_api: $target.github_api,
+                        github_cache: $target.release
+                      },
+                      ($matches[1:][] | {action: "delete", id: .id})
+                    )
+                  end
+              ]
+              +
+              [
+                $rows[] as $row
+                | ($row | folder) as $row_folder
+                | select($row_folder != null)
+                | select(([$desired[0][].folder] | index($row_folder)) == null)
+                | {action: "delete", id: $row.id}
+              ]
+            ')"
+
+          # Payloads go through files (--data @file): with release notes inside
+          # they can exceed the command-line argument size limit.
+          NEW_ROWS_FILE="$(mktemp)"
+          jq -c '[.[] | select(.action == "insert") | {github_api, github_cache}]' \
+            <<< "$SYNC_PLAN" > "$NEW_ROWS_FILE"
+          if [[ "$(jq 'length' "$NEW_ROWS_FILE")" -gt 0 ]]; then
+            supa POST "$REST_HEADERS_URL" \
+              -H "Content-Type: application/json" \
+              -H "Prefer: return=minimal" \
+              --data @"$NEW_ROWS_FILE" >/dev/null
+          fi
+
+          while IFS= read -r update; do
+            id="$(jq -r '.id' <<< "$update")"
+            if [[ ! "$id" =~ ^[A-Za-z0-9_-]+$ ]]; then
+              echo "::error::Unexpected id format in headers table."
+              exit 1
+            fi
+            payload_file="$(mktemp)"
+            jq -c '{github_api, github_cache}' <<< "$update" > "$payload_file"
+            supa PATCH "$REST_HEADERS_URL?id=eq.$id" \
+              -H "Content-Type: application/json" \
+              -H "Prefer: return=minimal" \
+              --data @"$payload_file" >/dev/null
+          done < <(jq -c '.[] | select(.action == "update" or .action == "keep")' <<< "$SYNC_PLAN")
+
+          mapfile -t STALE_IDS < <(jq -r \
+            '.[] | select(.action == "delete") | .id' <<< "$SYNC_PLAN")
+          for ((i = 0; i < ${#STALE_IDS[@]}; i += 100)); do
+            batch=("${STALE_IDS[@]:i:100}")
+            for id in "${batch[@]}"; do
+              if [[ ! "$id" =~ ^[A-Za-z0-9_-]+$ ]]; then
+                echo "::error::Unexpected id format in headers table."
+                exit 1
+              fi
+            done
+            id_csv="$(IFS=,; printf '%s' "${batch[*]}")"
+            supa DELETE "$REST_HEADERS_URL?id=in.($id_csv)" \
+              -H "Prefer: return=minimal" >/dev/null
+          done
+
+          echo "Supabase headers synced: $(jq 'length' <<< "$RELEASE_APIS") folders (release cache refreshed), ${#STALE_IDS[@]} stale rows removed."

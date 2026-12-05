@@ -46,5 +46,5 @@ grouped into `app/`, `auth/`, `components/`, `pages/`, and `lib/`.
 The app relies on row-level security policies for `user_headers` and `headers`
 to restrict the list of assigned headers and their release metadata.
 `headers.github_cache` is a trimmed copy of the GitHub release API response
-(name, tag, notes, publish date, source ZIP URL and assets), kept up to date by
-the `Sync Slave Headers to Supabase` workflow.
+(name, tag, notes, publish date and assets), kept up to date by the `sync` job
+of the `Slave Header Release` workflow.

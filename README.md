@@ -32,9 +32,10 @@ then publishes the release with that zip attached. Users install it in the
 Arduino IDE with Sketch > Include Library > Add .ZIP Library. The release notes
 are the folder's `README.md`.
 
-The `Sync Slave Headers to Supabase` action then syncs each folder's latest
-release into `headers.github_api` and `headers.github_cache`. Configure the
-repository Actions secrets `SUPABASE_URL` and `SUPABASE_SECRET_KEY` for the
-sync. It adds rows with database-generated IDs, updates a folder's row when its
-latest release changes, and removes rows for folders with no matching release.
-The database's foreign-key cascade handles any related assignments.
+The workflow's `sync` job then syncs each folder's latest release into
+`headers.github_api` and `headers.github_cache`. Configure the repository
+Actions secrets `SUPABASE_URL` and `SUPABASE_SECRET_KEY` for the sync. It adds
+rows with database-generated IDs, updates a folder's row when its latest
+release changes, and removes rows for folders with no matching release. The
+database's foreign-key cascade handles any related assignments. Run the
+workflow by hand to refresh Supabase without releasing anything.
