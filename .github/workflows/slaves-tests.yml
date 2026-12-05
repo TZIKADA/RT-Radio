@@ -1,0 +1,62 @@
+name: Slave CI
+
+# Zips every library in hardware/slaves/ exactly as it would be released,
+# installs the zip the way a user would and builds a sketch against it for the
+# ESP32. Runs on pull requests too; the release workflow only starts after
+# this passes on a push to main.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "hardware/slaves/**"
+      - ".github/workflows/slaves-tests.yml"
+  pull_request:
+    paths:
+      - "hardware/slaves/**"
+      - ".github/workflows/slaves-tests.yml"
+  workflow_dispatch:
+
+# Cancel superseded runs on the same branch/PR
+concurrency:
+  group: slave-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Zip and build on ESP32
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: arduino/setup-arduino-cli@v2
+
+      - name: Install the ESP32 core
+        env:
+          ARDUINO_BOARD_MANAGER_ADDITIONAL_URLS: https://espressif.github.io/arduino-esp32/package_esp32_index.json
+        run: |
+          arduino-cli core update-index
+          arduino-cli core install esp32:esp32
+
+      - name: Build every library from its zip
+        env:
+          ARDUINO_LIBRARY_ENABLE_UNSAFE_INSTALL: "true"
+        run: |
+          set -euo pipefail
+
+          for dir in hardware/slaves/*/; do
+            lib="$(basename "$dir")"
+            zip="$RUNNER_TEMP/$lib.zip"
+
+            # The library zip: a <lib>/ folder holding the folder's tracked files.
+            git archive --format=zip --prefix="$lib/" "HEAD:hardware/slaves/$lib" -o "$zip"
+
+            # Install the zip the way a user would, then build a sketch that uses it.
+            arduino-cli lib install --zip-path "$zip"
+            sketch="$(mktemp -d)/check"
+            mkdir "$sketch"
+            printf '#include <%s.h>\nvoid setup() {}\nvoid loop() {}\n' "$lib" > "$sketch/check.ino"
+            arduino-cli compile --fqbn esp32:esp32:esp32 "$sketch"
+          done

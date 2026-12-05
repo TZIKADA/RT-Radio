@@ -25,14 +25,15 @@ Each folder in `hardware/slaves/` is an Arduino library for the ESP32: a
 header named after the folder (`rtr-default/src/rtr-default.h`).
 
 To release a library, raise `version=` in its `library.properties` and push to
-`main`. The `Slave Header Release` GitHub Action finds every folder whose
-version has no `folder-vMAJOR.MINOR.PATCH` release yet, zips it, installs the
-zip with `arduino-cli` and builds a sketch against it for `esp32:esp32:esp32`,
-then publishes the release with that zip attached. Users install it in the
-Arduino IDE with Sketch > Include Library > Add .ZIP Library. The release notes
-are the folder's `README.md`.
+`main`. The `Slave CI` workflow, which also runs on pull requests, zips every
+library, installs each zip with `arduino-cli` and builds a sketch against it for
+`esp32:esp32:esp32`. When it passes on a push to `main`, the
+`Slave Header Release` workflow publishes every folder whose version has no
+`folder-vMAJOR.MINOR.PATCH` release yet, with that zip attached. Users install
+it in the Arduino IDE with Sketch > Include Library > Add .ZIP Library. The
+release notes are the folder's `README.md`.
 
-The workflow's `sync` job then syncs each folder's latest release into
+The release workflow's `sync` job then syncs each folder's latest release into
 `headers.github_api` and `headers.github_cache`. Configure the repository
 Actions secrets `SUPABASE_URL` and `SUPABASE_SECRET_KEY` for the sync. It adds
 rows with database-generated IDs, updates a folder's row when its latest

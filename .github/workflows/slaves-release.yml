@@ -1,14 +1,16 @@
 name: Slave Header Release
 
 # Each folder in hardware/slaves/ is an Arduino library. Bump `version=` in its
-# library.properties to release it: a folder whose version has no release yet
-# is zipped, test-built on ESP32 and published as <folder>-v<version>. The sync
-# job then copies each folder's latest release into Supabase for the website.
-# Run it by hand to refresh Supabase without releasing anything.
+# library.properties to release it: once Slave CI passes on a push to main, a
+# folder whose version has no release yet is zipped and published as
+# <folder>-v<version>. The sync job then copies each folder's latest release
+# into Supabase for the website. Run it by hand to refresh Supabase without
+# releasing anything.
 on:
-  push:
+  workflow_run:
+    workflows: ["Slave CI"]
+    types: [completed]
     branches: [main]
-    paths: ["hardware/slaves/**"]
   workflow_dispatch:
 
 concurrency:
@@ -17,6 +19,12 @@ concurrency:
 
 jobs:
   release:
+    name: Publish unreleased library versions
+    # CI passed on a push to main, or a manual run on main
+    if: >
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push')
     permissions:
       contents: write
     runs-on: ubuntu-latest
@@ -24,13 +32,13 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          # The exact commit that passed CI (head of main for manual runs)
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
-      - name: Find libraries whose version has no release
-        id: find
+      - name: Publish libraries whose version has no release
         run: |
           set -euo pipefail
-          pending="$RUNNER_TEMP/pending.txt"
-          : > "$pending"
 
           for dir in hardware/slaves/*/; do
             lib="$(basename "$dir")"
@@ -39,49 +47,17 @@ jobs:
               echo "::error::$lib: library.properties needs version=MAJOR.MINOR.PATCH"
               exit 1
             fi
-            gh release view "$lib-v$version" >/dev/null 2>&1 || echo "$lib $version" >> "$pending"
-          done
-
-          if [[ -s "$pending" ]]; then
-            echo "pending=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Set up arduino-cli with the ESP32 core
-        if: steps.find.outputs.pending == 'true'
-        uses: arduino/setup-arduino-cli@v2
-
-      - name: Install the ESP32 core
-        if: steps.find.outputs.pending == 'true'
-        env:
-          ARDUINO_BOARD_MANAGER_ADDITIONAL_URLS: https://espressif.github.io/arduino-esp32/package_esp32_index.json
-        run: |
-          arduino-cli core update-index
-          arduino-cli core install esp32:esp32
-
-      - name: Zip, test and publish
-        if: steps.find.outputs.pending == 'true'
-        env:
-          ARDUINO_LIBRARY_ENABLE_UNSAFE_INSTALL: "true"
-        run: |
-          set -euo pipefail
-
-          while read -r lib version; do
-            zip="$RUNNER_TEMP/$lib-$version.zip"
+            tag="$lib-v$version"
+            gh release view "$tag" >/dev/null 2>&1 && continue
 
             # The library zip: a <lib>/ folder holding the folder's tracked files.
-            git archive --format=zip --prefix="$lib/" "$GITHUB_SHA:hardware/slaves/$lib" -o "$zip"
+            zip="$RUNNER_TEMP/$lib-$version.zip"
+            git archive --format=zip --prefix="$lib/" "HEAD:hardware/slaves/$lib" -o "$zip"
 
-            # Install the zip the way a user would, then build a sketch that uses it.
-            arduino-cli lib install --zip-path "$zip"
-            sketch="$(mktemp -d)/check"
-            mkdir "$sketch"
-            printf '#include <%s.h>\nvoid setup() {}\nvoid loop() {}\n' "$lib" > "$sketch/check.ino"
-            arduino-cli compile --fqbn esp32:esp32:esp32 "$sketch"
-
-            gh release create "$lib-v$version" "$zip" \
-              --target "$GITHUB_SHA" --title "$lib" \
+            gh release create "$tag" "$zip" \
+              --target "$(git rev-parse HEAD)" --title "$lib" \
               --notes-file "hardware/slaves/$lib/README.md"
-          done < "$RUNNER_TEMP/pending.txt"
+          done
 
   sync:
     name: Sync latest releases to Supabase
