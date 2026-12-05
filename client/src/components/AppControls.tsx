@@ -20,6 +20,11 @@ export default function AppControls() {
                   label: t("downloads"),
                   icon: "bi-download",
               },
+              {
+                  path: "/devices",
+                  label: t("devices"),
+                  icon: "bi-cpu",
+              },
           ]
         : [
               {
