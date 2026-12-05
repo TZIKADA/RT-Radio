@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
-import { Button, Card, Col, Container, Modal, Row } from "react-bootstrap";
+import { Button, Card, Container, Modal } from "react-bootstrap";
 import AppControls from "../components/AppControls";
 import AdminErrorAlert from "../components/AdminErrorAlert";
 import { useTranslation } from "../components/LanguageProvider";
@@ -135,11 +135,11 @@ export default function Home() {
         : null;
 
     return (
-        <Container className="py-5 min-vh-100 d-flex flex-column">
+        <Container className="py-5" style={{ maxWidth: "48rem" }}>
             <AppControls />
 
-            <main className="my-auto pt-5">
-                <h1 className="visually-hidden">{t("yourHeaders")}</h1>
+            <main className="pt-3">
+                <h1 className="h2 mb-4">{t("yourHeaders")}</h1>
 
                 {error && <AdminErrorAlert message={t("headersLoadFailed")} />}
                 {loading && <p className="text-muted">{t("loadingHeaders")}</p>}
@@ -147,59 +147,44 @@ export default function Home() {
                     <p className="text-muted">{t("noHeadersAssigned")}</p>
                 )}
 
-                {!loading && !error && sortedHeaders.length > 0 && (
-                    <Card className="shadow-sm">
-                        <Card.Body className="p-4">
-                            <Row xs={1} sm={2} md={3} xl={4} className="g-4">
-                                {sortedHeaders.map((header) => (
-                                    <Col key={header.id}>
-                                        <Card className="h-100">
-                                            <Card.Body className="d-flex flex-column gap-3 p-3">
-                                                <Card.Title
-                                                    as="h2"
-                                                    className="h5 mb-0 text-break"
-                                                >
-                                                    {header.release.title}
-                                                </Card.Title>
-                                                <div className="mt-auto d-grid gap-2">
-                                                    <Button
-                                                        variant="outline-secondary"
-                                                        className="d-flex align-items-center justify-content-center gap-2"
-                                                        aria-label={`${t("releaseInfo")}: ${header.release.title}`}
-                                                        onClick={() =>
-                                                            setSelectedHeader(
-                                                                header,
-                                                            )
-                                                        }
-                                                    >
-                                                        <i
-                                                            className="bi bi-info-circle"
-                                                            aria-hidden="true"
-                                                        />
-                                                        <span aria-hidden="true">
-                                                            {t("releaseInfo")}
-                                                        </span>
-                                                    </Button>
-                                                    <Button
-                                                        as="a"
-                                                        href={
-                                                            header.release
-                                                                .zipballUrl
-                                                        }
-                                                        target="_blank"
-                                                        rel="noopener noreferrer"
-                                                    >
-                                                        {t("download")}
-                                                    </Button>
-                                                </div>
-                                            </Card.Body>
-                                        </Card>
-                                    </Col>
-                                ))}
-                            </Row>
-                        </Card.Body>
-                    </Card>
-                )}
+                {!loading &&
+                    !error &&
+                    sortedHeaders.map((header) => (
+                        <Card key={header.id} className="shadow-sm mb-3">
+                            <Card.Body className="p-4 d-flex flex-wrap justify-content-between align-items-center gap-3">
+                                <Card.Title
+                                    as="h2"
+                                    className="h5 mb-0 text-break"
+                                >
+                                    {header.release.title}
+                                </Card.Title>
+                                <div className="d-flex flex-wrap gap-2">
+                                    <Button
+                                        variant="outline-secondary"
+                                        className="d-flex align-items-center justify-content-center gap-2"
+                                        aria-label={`${t("releaseInfo")}: ${header.release.title}`}
+                                        onClick={() => setSelectedHeader(header)}
+                                    >
+                                        <i
+                                            className="bi bi-info-circle"
+                                            aria-hidden="true"
+                                        />
+                                        <span aria-hidden="true">
+                                            {t("releaseInfo")}
+                                        </span>
+                                    </Button>
+                                    <Button
+                                        as="a"
+                                        href={header.release.zipballUrl}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                    >
+                                        {t("download")}
+                                    </Button>
+                                </div>
+                            </Card.Body>
+                        </Card>
+                    ))}
             </main>
 
             <Modal
