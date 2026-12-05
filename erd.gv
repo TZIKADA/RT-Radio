@@ -1,0 +1,84 @@
+digraph RT_Radio_A4_Left {
+    graph [rankdir=TB, newrank=true, splines=polyline,
+           nodesep=0.55, ranksep=0.50, pad=0.25,
+           size="7.6,11.0", page="8.27,11.69",
+           margin="0.30,0.30", ratio=compress,
+           orientation=portrait, center=true,
+           fontname="Helvetica", fontsize=14,
+           label="RT-Radio - Block Diagram (A4, software on left)", labelloc=t];
+
+    node [shape=box, style=filled, fontname="Helvetica", fontsize=12,
+          color="#404040", penwidth=1.1, margin="0.22,0.12", width=2.0];
+
+    edge [fontname="Helvetica", fontsize=10, color="#404040",
+          arrowsize=0.75, penwidth=1.0];
+
+    /* ---------- POWER (top) ---------- */
+    subgraph cluster_power {
+        label="Power Supply"; style=solid; color="#B0B0B0";
+        fontsize=12.5; margin=14;
+
+        usb   [label="USB Type-B\n5V in + CH340", fillcolor="#FFF2CC"];
+        extin [label="External DC in\n6V - 20V (3A)", fillcolor="#FFF2CC"];
+        reg   [label="On-board regulators\n5V (3A) / 3.3V", fillcolor="#FFF2CC"];
+    }
+
+    /* ---------- CONTROLLER (center) ---------- */
+    esp32 [label="ESP32-WROOM-32D-N16\nDual-core MCU\nGPIO / SPI / I2C / UART",
+           fillcolor="#D6E6FA", width=2.6];
+
+    /* ---------- FIRMWARE (LEFT column) ---------- */
+    subgraph cluster_fw {
+        label="RT-Radio Firmware (on ESP32)";
+        style=solid; color="#B0B0B0"; fontsize=12.5; margin=16;
+
+        mgr     [label="Multiplexer Manager",              fillcolor="#EDE7F6", width=2.3];
+        slots   [label="Frequency Slot Allocator",         fillcolor="#EDE7F6", width=2.3];
+        detect  [label="Occupancy Detector\n(RSSI / CAD)", fillcolor="#EDE7F6", width=2.3];
+        balance [label="Auto-Balancing",                   fillcolor="#EDE7F6", width=2.3];
+        mux     [label="Protocol Multiplexer",             fillcolor="#EDE7F6", width=2.3];
+    }
+
+    /* ---------- PERIPHERALS (RIGHT column) ---------- */
+    oled    [label="OLED 1.3\" SSD1306\n128x64, I2C 0x3C", fillcolor="#E2F0D9"];
+    sensors [label="Optional I2C sensors\n(unique address)",
+             fillcolor="#E2F0D9", style="filled,dashed"];
+
+    rfm95 [label="RFM95 / SX1278\nLoRa 868/915 MHz", fillcolor="#FCE4D6"];
+    ant   [label="Antenna (ANT)", fillcolor="#FCE4D6", width=1.6];
+    peers [label="Other LoRa nodes\n(proprietary protocols)",
+           fillcolor="#F2F2F2", style="filled,dashed"];
+
+    /* ---------- ROW CONTROL ---------- */
+    { rank=same; usb; extin; }
+    { rank=same; mgr; oled; rfm95; }
+    { rank=same; slots; sensors; ant; }
+    { rank=same; detect; peers; }
+
+    /* ---------- FORCE LEFT-RIGHT ORDERING ---------- */
+    mgr    -> oled    [style=invis];
+    oled   -> rfm95   [style=invis];
+    slots  -> sensors [style=invis];
+    detect -> peers   [style=invis];
+
+    /* ---------- POWER FLOW ---------- */
+    usb   -> reg   [label="5V"];
+    extin -> reg   [label="6-20V"];
+    reg   -> esp32 [label="3.3V / 5V"];
+
+    /* ---------- DATA FLOW ---------- */
+    esp32 -> mgr   [style=dashed, label="firmware"];
+    esp32 -> oled  [label="3.3V + I2C\nSDA21 / SCL22"];
+    esp32 -> rfm95 [label="3.3V + SPI\nSCK18 MOSI23\nMISO19 NSS5\nRST14 DIO0=2"];
+
+    oled  -> sensors [style=dashed, label="I2C"];
+    rfm95 -> ant     [label="RF"];
+    ant   -> peers   [style=dashed, label="LoRa\n868/915 MHz"];
+
+    /* ---------- FIRMWARE CHAIN ---------- */
+    mgr     -> slots;
+    slots   -> detect;
+    detect  -> balance;
+    balance -> mux;
+    mux     -> rfm95 [style=dotted, label="TX / RX", constraint=false];
+}
