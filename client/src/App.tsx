@@ -8,6 +8,7 @@ import ResetPassword from "./pages/ResetPassword";
 import SignUp from "./pages/SignUp";
 import Home from "./pages/Home";
 import Account from "./pages/Account";
+import Devices from "./pages/Devices";
 import Contact from "./pages/Contact";
 import { LanguageProvider, useTranslation } from "./components/LanguageProvider";
 import { useAuth } from "./auth/useAuth";
@@ -35,6 +36,7 @@ function AppRoutes() {
 
             <Route element={<RequireAuth />}>
                 <Route path="/" element={<Home />} />
+                <Route path="/devices" element={<Devices />} />
                 <Route path="/account" element={<Account />} />
             </Route>
         </Routes>

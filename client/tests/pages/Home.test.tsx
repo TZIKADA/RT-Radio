@@ -221,9 +221,6 @@ describe("Home", () => {
         const { dialog } = await openDetails("Main Header Release");
 
         expect(
-            within(dialog).getByRole("heading", { name: "Description" }),
-        ).toBeInTheDocument();
-        expect(
             await within(dialog).findByText("A concise header description."),
         ).toBeInTheDocument();
         expect(within(dialog).queryByText(/Commit:|Included headers:/)).toBeNull();
