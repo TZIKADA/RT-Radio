@@ -92,7 +92,6 @@ jobs:
                           tag_name,
                           body,
                           published_at,
-                          zipball_url,
                           assets: [.assets[] | {name, size, content_type, browser_download_url}]
                         }
                       }

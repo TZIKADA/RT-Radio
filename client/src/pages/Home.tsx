@@ -173,14 +173,16 @@ export default function Home() {
                                             {t("releaseInfo")}
                                         </span>
                                     </Button>
-                                    <Button
-                                        as="a"
-                                        href={header.release.zipballUrl}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                    >
-                                        {t("download")}
-                                    </Button>
+                                    {header.release.libraryUrl && (
+                                        <Button
+                                            as="a"
+                                            href={header.release.libraryUrl}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                        >
+                                            {t("download")}
+                                        </Button>
+                                    )}
                                 </div>
                             </Card.Body>
                         </Card>

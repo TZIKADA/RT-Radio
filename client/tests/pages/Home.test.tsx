@@ -22,15 +22,13 @@ function release(overrides: Record<string, unknown> = {}) {
         tag_name: "v1.2.0",
         body: "Fixes\n- updates the main header",
         published_at: "2025-03-01T10:00:00Z",
-        zipball_url:
-            "https://api.github.com/repos/example/main-header/zipball/v1.2.0",
         assets: [
             {
-                name: "main-header.bin",
+                name: "main-header-1.2.0.zip",
                 size: 2048,
-                content_type: "application/octet-stream",
+                content_type: "application/zip",
                 browser_download_url:
-                    "https://github.com/example/main-header/releases/download/v1.2.0/main-header.bin",
+                    "https://github.com/example/main-header/releases/download/v1.2.0/main-header-1.2.0.zip",
             },
         ],
         ...overrides,
@@ -88,9 +86,15 @@ describe("Home", () => {
                 assignment("header-2", {
                     name: "Alternate Header Release",
                     tag_name: "v2.0.0",
-                    zipball_url:
-                        "https://api.github.com/repos/example/alternate/zipball/v2.0.0",
-                    assets: [],
+                    assets: [
+                        {
+                            name: "alternate-2.0.0.zip",
+                            size: 512,
+                            content_type: "application/zip",
+                            browser_download_url:
+                                "https://github.com/example/alternate/releases/download/v2.0.0/alternate-2.0.0.zip",
+                        },
+                    ],
                 }),
             ],
             error: null,
@@ -119,11 +123,11 @@ describe("Home", () => {
         expect(downloadButtons).toHaveLength(2);
         expect(downloadButtons[0]).toHaveAttribute(
             "href",
-            "https://api.github.com/repos/example/alternate/zipball/v2.0.0",
+            "https://github.com/example/alternate/releases/download/v2.0.0/alternate-2.0.0.zip",
         );
         expect(downloadButtons[1]).toHaveAttribute(
             "href",
-            "https://api.github.com/repos/example/main-header/zipball/v1.2.0",
+            "https://github.com/example/main-header/releases/download/v1.2.0/main-header-1.2.0.zip",
         );
 
         await user.click(
@@ -139,7 +143,7 @@ describe("Home", () => {
         ).toBe("LI");
         expect(within(dialog).getByText("Fixes")).toBeInTheDocument();
         expect(within(dialog).getByText("v1.2.0")).toBeInTheDocument();
-        expect(within(dialog).getByText("main-header.bin")).toBeInTheDocument();
+        expect(within(dialog).getByText("main-header-1.2.0.zip")).toBeInTheDocument();
         expect(dialog.querySelector("time")).toHaveAttribute(
             "datetime",
             "2025-03-01T10:00:00Z",
@@ -148,7 +152,7 @@ describe("Home", () => {
             within(dialog).getByRole("link", { name: "Download file" }),
         ).toHaveAttribute(
             "href",
-            "https://github.com/example/main-header/releases/download/v1.2.0/main-header.bin",
+            "https://github.com/example/main-header/releases/download/v1.2.0/main-header-1.2.0.zip",
         );
     });
 
@@ -241,6 +245,23 @@ describe("Home", () => {
         expect(screen.getAllByRole("button", { name: "Download" })).toHaveLength(
             1,
         );
+    });
+
+    it("offers no download for a release without a library zip", async () => {
+        supabaseMocks.assignmentsSelect.mockResolvedValue({
+            data: [assignment("header-1", { assets: [] })],
+            error: null,
+        });
+        renderHome();
+
+        expect(
+            await screen.findByRole("heading", {
+                name: "Main Header Release",
+            }),
+        ).toBeInTheDocument();
+        expect(
+            screen.queryByRole("button", { name: "Download" }),
+        ).not.toBeInTheDocument();
     });
 
     it("shows the empty state when the user has no assignments", async () => {

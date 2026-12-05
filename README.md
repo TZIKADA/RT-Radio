@@ -20,11 +20,21 @@ To avoid overloading a single frequency, the protocol supports Auto Balancing by
 
 ## Slave Releases
 
-The `Slave Header Release` GitHub Action publishes a release for each changed
-slave folder and syncs its tag-specific GitHub release API URL into
-`headers.github_api`. Configure the repository Actions secrets
-`SUPABASE_URL` and `SUPABASE_SECRET_KEY` for the sync. The workflow adds
-rows with database-generated IDs, updates a folder's API URL when its latest
-release changes, and removes rows for folders with no matching
-`folder-vMAJOR.MINOR.PATCH` release. The database's foreign-key cascade handles
-any related assignments.
+Each folder in `hardware/slaves/` is an Arduino library for the ESP32: a
+`library.properties` file and its `.h`/`.cpp` sources in `src/`, with the
+header named after the folder (`rtr-default/src/rtr-default.h`).
+
+To release a library, raise `version=` in its `library.properties` and push to
+`main`. The `Slave Header Release` GitHub Action finds every folder whose
+version has no `folder-vMAJOR.MINOR.PATCH` release yet, zips it, installs the
+zip with `arduino-cli` and builds a sketch against it for `esp32:esp32:esp32`,
+then publishes the release with that zip attached. Users install it in the
+Arduino IDE with Sketch > Include Library > Add .ZIP Library. The release notes
+are the folder's `README.md`.
+
+The `Sync Slave Headers to Supabase` action then syncs each folder's latest
+release into `headers.github_api` and `headers.github_cache`. Configure the
+repository Actions secrets `SUPABASE_URL` and `SUPABASE_SECRET_KEY` for the
+sync. It adds rows with database-generated IDs, updates a folder's row when its
+latest release changes, and removes rows for folders with no matching release.
+The database's foreign-key cascade handles any related assignments.

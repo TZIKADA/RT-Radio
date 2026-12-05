@@ -10,7 +10,8 @@ export type GitHubRelease = {
     description: string | null;
     tag: string;
     publishedAt: string | null;
-    zipballUrl: string;
+    // The Arduino library zip attached by the release workflow, if any.
+    libraryUrl: string | null;
     assets: GitHubReleaseAsset[];
 };
 
@@ -90,6 +91,7 @@ export function parseGitHubRelease(data: unknown): GitHubRelease {
 
     const tag = data.tag_name;
     const description = extractReleaseDescription(data.body);
+    const assets = data.assets.map(parseAsset);
     return {
         title:
             typeof data.name === "string" && data.name.trim()
@@ -98,7 +100,9 @@ export function parseGitHubRelease(data: unknown): GitHubRelease {
         description,
         tag,
         publishedAt: data.published_at,
-        zipballUrl: parseGitHubDownloadUrl(data.zipball_url, "source archive URL"),
-        assets: data.assets.map(parseAsset),
+        libraryUrl:
+            assets.find((asset) => asset.name.endsWith(".zip"))?.downloadUrl ??
+            null,
+        assets,
     };
 }

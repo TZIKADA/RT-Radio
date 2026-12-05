@@ -6,14 +6,13 @@ const releasePayload = {
     tag_name: "v1.0.0",
     body: "First release",
     published_at: "2025-03-01T10:00:00Z",
-    zipball_url: "https://api.github.com/repos/example/header/zipball/v1.0.0",
     assets: [
         {
-            name: "header.bin",
+            name: "header-1.0.0.zip",
             size: 128,
-            content_type: "application/octet-stream",
+            content_type: "application/zip",
             browser_download_url:
-                "https://github.com/example/header/releases/download/v1.0.0/header.bin",
+                "https://github.com/example/header/releases/download/v1.0.0/header-1.0.0.zip",
         },
     ],
 };
@@ -25,15 +24,15 @@ describe("parseGitHubRelease", () => {
             description: "First release",
             tag: "v1.0.0",
             publishedAt: "2025-03-01T10:00:00Z",
-            zipballUrl:
-                "https://api.github.com/repos/example/header/zipball/v1.0.0",
+            libraryUrl:
+                "https://github.com/example/header/releases/download/v1.0.0/header-1.0.0.zip",
             assets: [
                 {
-                    name: "header.bin",
+                    name: "header-1.0.0.zip",
                     size: 128,
-                    contentType: "application/octet-stream",
+                    contentType: "application/zip",
                     downloadUrl:
-                        "https://github.com/example/header/releases/download/v1.0.0/header.bin",
+                        "https://github.com/example/header/releases/download/v1.0.0/header-1.0.0.zip",
                 },
             ],
         });
@@ -60,6 +59,7 @@ describe("parseGitHubRelease", () => {
             title: "v1.0.0",
             description: null,
             publishedAt: null,
+            libraryUrl: null,
             assets: [{ contentType: null, size: 0 }],
         });
     });
@@ -128,12 +128,5 @@ describe("parseGitHubRelease", () => {
                 ],
             }),
         ).toThrow("GitHub release is missing asset download URL.");
-
-        expect(() =>
-            parseGitHubRelease({
-                ...releasePayload,
-                zipball_url: "https://example.com/archive.zip",
-            }),
-        ).toThrow("GitHub release contains an invalid source archive URL.");
     });
 });
