@@ -1,78 +1,89 @@
+/*
+ * ESP32 + RFM95 LoRa two-way communication (915 MHz)
+ * Library: RadioHead (RH_RF95)
+ *
+ * Two identical devices talk to each other in turns:
+ *   - TALKING:   the device sends a message and the built-in LED blinks.
+ *   - LISTENING: the device waits for a message and the built-in LED is off.
+ * When a message is received the device answers, and the roles swap.
+ *
+ * Device 1 starts in the TALKING phase, device 2 starts in the LISTENING phase
+ * (see the device configuration below).
+ *
+ * Wiring (RFM95 -> ESP32):
+ *   3.3V -> 3.3V    GND  -> GND
+ *   SCK  -> GPIO 18 MISO -> GPIO 19    MOSI -> GPIO 23
+ *   NSS  -> GPIO 5  RST  -> GPIO 14    DIO0 -> GPIO 4
+ */
+
 #include <SPI.h>
 #include <RH_RF95.h>
 
 // ============================================================================
-// Library: RadioHead (RH_RF95)
-// Device role -- the ONLY lines that differ between dev1.ino and dev2.ino
+// Device configuration (the only part that differs between the two devices)
 // ============================================================================
 #define DEVICE_NAME "DEV2"
-#define START_TALKING false     // dev1: true (talks first), dev2: false (listens first)
-#define LISTEN_TIMEOUT_MS 0     // Resend if no answer in this time. 0 = wait forever (use on dev2)
+#define START_TALKING false     // true = talk first, false = listen first
+#define LISTEN_TIMEOUT_MS 0     // Talk again if no answer arrives in this time (0 = wait forever)
 
 // ============================================================================
-// Radio setup: only the frequency is set. Everything else (modem settings,
-// TX power) is the library's default.
+// Radio configuration
 // ============================================================================
-#define SERIAL_BAUD 115200
-#define LORA_FREQ_MHZ 915.0     // This library takes MHz (not Hz)
-
-// ESP32 <-> RFM95 wiring
-// SCK=18, MISO=19, MOSI=23 are the ESP32's default SPI pins, which RadioHead uses.
+#define LORA_FREQ_MHZ 915.0  // This library takes the frequency in MHz
 #define LORA_NSS_PIN 5
 #define LORA_RST_PIN 14
-#define LORA_DIO0_PIN 4  // MUST be wired: RadioHead is interrupt-driven. (Not GPIO 2: that's the LED.)
+#define LORA_DIO0_PIN 4  // GPIO 2 is the built-in LED, so DIO0 uses GPIO 4
 
-// LED & timing
-#define LED_PIN 2              // Built-in LED (blinking = talking, off = listening)
+// ============================================================================
+// General configuration
+// ============================================================================
+#define SERIAL_BAUD 115200
+#define LED_PIN 2              // Built-in LED
 #define LED_ACTIVE_LOW false
 #define BLINK_INTERVAL_MS 80   // LED on/off time while talking
-#define TALK_HOLD_MS 500       // Talking phase lasts at least this long, so the blink is visible
-#define INITIAL_START_MS 3000  // Time for the other device to boot before dev1 talks
-#define REPLY_BACKOFF_MS 600   // Pause after hearing a message, before answering
+#define TALK_HOLD_MS 500       // Minimum length of the talking phase (so the blink is visible)
+#define INITIAL_START_MS 3000  // Gives the other device time to boot before the first message
+#define REPLY_BACKOFF_MS 600   // Pause after receiving a message, before answering
 
-// The other device is deaf until its talking phase ends. Waiting longer than
-// TALK_HOLD_MS before answering guarantees it is listening again.
-static_assert(REPLY_BACKOFF_MS > TALK_HOLD_MS, "REPLY_BACKOFF_MS must exceed TALK_HOLD_MS");
+// While a device is talking it cannot listen. Waiting longer than TALK_HOLD_MS
+// before answering makes sure the other device is listening again.
+static_assert(REPLY_BACKOFF_MS > TALK_HOLD_MS, "REPLY_BACKOFF_MS must be larger than TALK_HOLD_MS");
 
-// Radio driver instance (chip select, interrupt pin)
+// Radio driver (chip select pin, interrupt pin)
 RH_RF95 rf95(LORA_NSS_PIN, LORA_DIO0_PIN);
 
+
 // ============================================================================
-// Shared state: written by the radio loop, read by the LED task
+// Shared state
 // ============================================================================
 enum Phase { TALKING, LISTENING };
-static volatile Phase phase = LISTENING;
+static volatile Phase phase = LISTENING;  // Written by the main loop, read by the LED task
+static unsigned long messageCounter = 0;
 
-static const char* const WORDS[] = {
-  "PING_ALPHA", "TEST_FRAME", "RND_PULSE", "LINK_CHECK",
-  "SLAVE_PROBE", "ECHO_BEAT", "PACKET_OK", "SYNC_TEST"
-};
-static const size_t NUM_WORDS = sizeof(WORDS) / sizeof(WORDS[0]);
-static unsigned long seqCounter = 0;
-
+// ============================================================================
+// LED
+// ============================================================================
 static void setLed(bool on) {
   bool level = LED_ACTIVE_LOW ? !on : on;
   digitalWrite(LED_PIN, level ? HIGH : LOW);
 }
 
-// ============================================================================
-// LED task (core 0): runs forever, purely a function of `phase`
+// Runs forever on core 0 and only looks at `phase`:
 //   TALKING   -> blink
-//   LISTENING -> off (idle)
-// ============================================================================
-static void ledTask(void*) {
-  bool on = false;
+//   LISTENING -> LED off (idle)
+static void ledTask(void* parameter) {
+  bool ledOn = false;
   unsigned long lastToggle = 0;
   for (;;) {
     if (phase == TALKING) {
       unsigned long now = millis();
       if (now - lastToggle >= BLINK_INTERVAL_MS) {
-        on = !on;
-        setLed(on);
+        ledOn = !ledOn;
+        setLed(ledOn);
         lastToggle = now;
       }
     } else {
-      on = false;
+      ledOn = false;
       setLed(false);
     }
     vTaskDelay(pdMS_TO_TICKS(5));
@@ -80,58 +91,88 @@ static void ledTask(void*) {
 }
 
 // ============================================================================
-// Radio (Arduino loop task, core 1): the only code that touches the radio
+// Radio (RadioHead (RH_RF95))
 // ============================================================================
-static String buildMessage() {
-  seqCounter++;
-  return String(DEVICE_NAME) + "#" + String(seqCounter) + ":" +
-         WORDS[random(0, NUM_WORDS)] + "-" + String(random(1000, 9999));
+static bool setupRadio() {
+  // Reset the radio module
+  pinMode(LORA_RST_PIN, OUTPUT);
+  digitalWrite(LORA_RST_PIN, LOW);
+  delay(10);
+  digitalWrite(LORA_RST_PIN, HIGH);
+  delay(10);
+
+  if (!rf95.init()) return false;
+  return rf95.setFrequency(LORA_FREQ_MHZ);
 }
 
+static bool sendMessage(const String& message) {
+  bool ok = rf95.send((const uint8_t*)message.c_str(), message.length());
+  rf95.waitPacketSent();  // Blocks until the packet has been sent
+  return ok;
+}
+
+static void startListening() {
+  // Nothing to do: available() puts the radio into receive mode by itself
+}
+
+// Non-blocking check for a received packet
+static bool checkForMessage(String& message, float& rssi, float& snr) {
+  if (!rf95.available()) return false;
+
+  uint8_t buffer[RH_RF95_MAX_MESSAGE_LEN];
+  uint8_t length = sizeof(buffer) - 1;  // Leave room for the terminating zero
+  if (!rf95.recv(buffer, &length)) return false;
+
+  buffer[length] = '\0';
+  message = String((char*)buffer);
+  rssi = rf95.lastRssi();
+  snr = rf95.lastSNR();
+  return true;
+}
+
+// ============================================================================
+// Talking and listening
+// ============================================================================
 static void talk() {
   unsigned long start = millis();
-  phase = TALKING;  // LED task starts blinking
+  phase = TALKING;  // The LED task starts blinking
 
-  String msg = buildMessage();
-  rf95.send((const uint8_t*)msg.c_str(), msg.length());
-  rf95.waitPacketSent();  // blocking until sent
-  Serial.print(F("["));
-  Serial.print(DEVICE_NAME);
-  Serial.print(F("][TX] "));
-  Serial.println(msg);
+  messageCounter++;
+  String message = "Hello from " + String(DEVICE_NAME) + " #" + String(messageCounter);
 
-  // Keep the talking phase long enough to see the blink
+  if (sendMessage(message)) {
+    Serial.printf("[%s][TX] %s\n", DEVICE_NAME, message.c_str());
+  } else {
+    Serial.printf("[%s][ERR] Failed to send message\n", DEVICE_NAME);
+  }
+
+  // Stay in the talking phase long enough for the blink to be visible
   unsigned long elapsed = millis() - start;
   if (elapsed < TALK_HOLD_MS) delay(TALK_HOLD_MS - elapsed);
 
-  phase = LISTENING;  // LED task goes idle
+  phase = LISTENING;  // The LED task switches the LED off
 }
 
-// Returns true when a packet arrives (or false on timeout; 0 = never time out)
+// Waits for a message. Returns true if one arrived, false on timeout.
 static bool listen(unsigned long timeoutMs) {
+  startListening();
   unsigned long start = millis();
+
   while (timeoutMs == 0 || millis() - start < timeoutMs) {
-    if (rf95.available()) {  // also switches the radio into receive mode
-      uint8_t buf[RH_RF95_MAX_MESSAGE_LEN];
-      uint8_t len = sizeof(buf) - 1;  // leave room for the terminator
-      if (rf95.recv(buf, &len)) {
-        buf[len] = '\0';
-        Serial.print(F("["));
-        Serial.print(DEVICE_NAME);
-        Serial.print(F("][RX] "));
-        Serial.print((char*)buf);
-        Serial.print(F(" | RSSI: "));
-        Serial.print(rf95.lastRssi());
-        Serial.print(F(" | SNR: "));
-        Serial.println(rf95.lastSNR());
-        return true;
-      }
+    String message;
+    float rssi = 0, snr = 0;
+    if (checkForMessage(message, rssi, snr)) {
+      Serial.printf("[%s][RX] %s | RSSI: %.0f | SNR: %.1f\n", DEVICE_NAME, message.c_str(), rssi, snr);
+      return true;
     }
     delay(1);
   }
   return false;
 }
 
+// ============================================================================
+// Arduino entry points
+// ============================================================================
 void setup() {
   Serial.begin(SERIAL_BAUD);
   while (!Serial && millis() < 2000) {}
@@ -140,48 +181,25 @@ void setup() {
   setLed(false);
   xTaskCreatePinnedToCore(ledTask, "led", 2048, NULL, 1, NULL, 0);
 
-  randomSeed(analogRead(34) ^ micros());
-
-  // RadioHead doesn't drive the reset pin itself: pulse it manually
-  pinMode(LORA_RST_PIN, OUTPUT);
-  digitalWrite(LORA_RST_PIN, LOW);
-  delay(10);
-  digitalWrite(LORA_RST_PIN, HIGH);
-  delay(10);
-
-  if (!rf95.init()) {
-    Serial.print(F("["));
-    Serial.print(DEVICE_NAME);
-    Serial.println(F("][ERR] LoRa start failed! Check wiring/frequency."));
+  if (!setupRadio()) {
+    Serial.printf("[%s][ERR] Radio start failed! Check the wiring.\n", DEVICE_NAME);
     while (true) delay(1000);
   }
 
-  if (!rf95.setFrequency(LORA_FREQ_MHZ)) {
-    Serial.print(F("["));
-    Serial.print(DEVICE_NAME);
-    Serial.println(F("][ERR] setFrequency failed!"));
-    while (true) delay(1000);
-  }
+  Serial.printf("[%s] Ready. Starting in %s phase.\n", DEVICE_NAME, START_TALKING ? "TALKING" : "LISTENING");
 
-  Serial.print(F("["));
-  Serial.print(DEVICE_NAME);
-  Serial.println(START_TALKING ? F("] Ready. Starting in TALKING phase.")
-                               : F("] Ready. Starting in LISTENING phase."));
-
-  if (START_TALKING) delay(INITIAL_START_MS);  // LED stays idle while waiting
+  if (START_TALKING) delay(INITIAL_START_MS);  // The LED stays off while waiting
   phase = START_TALKING ? TALKING : LISTENING;
 }
 
 void loop() {
   if (phase == TALKING) {
-    talk();  // ends by setting phase = LISTENING
+    talk();  // Ends by switching to LISTENING
   } else {
     if (listen(LISTEN_TIMEOUT_MS)) {
       delay(REPLY_BACKOFF_MS);
     } else {
-      Serial.print(F("["));
-      Serial.print(DEVICE_NAME);
-      Serial.println(F("] No answer in time; talking again."));
+      Serial.printf("[%s] No answer in time, talking again.\n", DEVICE_NAME);
     }
     phase = TALKING;
   }
