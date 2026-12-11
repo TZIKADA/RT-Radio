@@ -4,8 +4,9 @@
  *
  * Two identical devices talk to each other in turns:
  *   - TALKING:   the device sends a message and the built-in LED blinks.
- *   - LISTENING: the device waits for a message and the built-in LED is off.
+ *   - LISTENING: the device waits for a message and the built-in LED is on.
  * When a message is received the device answers, and the roles swap.
+ * If the radio fails to start, the device does nothing and the LED stays off.
  *
  * Device 1 starts in the TALKING phase, device 2 starts in the LISTENING phase
  * (see the device configuration below).
@@ -56,8 +57,8 @@ RH_RF95 rf95(LORA_NSS_PIN, LORA_DIO0_PIN);
 // ============================================================================
 // Shared state
 // ============================================================================
-enum Phase { TALKING, LISTENING };
-static volatile Phase phase = LISTENING;  // Written by the main loop, read by the LED task
+enum Phase { OFF, TALKING, LISTENING };
+static volatile Phase phase = OFF;  // Written by the main loop, read by the LED task
 static unsigned long messageCounter = 0;
 
 // ============================================================================
@@ -70,21 +71,23 @@ static void setLed(bool on) {
 
 // Runs forever on core 0 and only looks at `phase`:
 //   TALKING   -> blink
-//   LISTENING -> LED off (idle)
+//   LISTENING -> LED on
+//   OFF       -> LED off (radio not started yet, or it failed to start)
 static void ledTask(void* parameter) {
-  bool ledOn = false;
+  bool blinkOn = false;
   unsigned long lastToggle = 0;
   for (;;) {
-    if (phase == TALKING) {
+    Phase current = phase;
+    if (current == TALKING) {
       unsigned long now = millis();
       if (now - lastToggle >= BLINK_INTERVAL_MS) {
-        ledOn = !ledOn;
-        setLed(ledOn);
+        blinkOn = !blinkOn;
+        setLed(blinkOn);
         lastToggle = now;
       }
     } else {
-      ledOn = false;
-      setLed(false);
+      blinkOn = false;
+      setLed(current == LISTENING);
     }
     vTaskDelay(pdMS_TO_TICKS(5));
   }
@@ -150,7 +153,7 @@ static void talk() {
   unsigned long elapsed = millis() - start;
   if (elapsed < TALK_HOLD_MS) delay(TALK_HOLD_MS - elapsed);
 
-  phase = LISTENING;  // The LED task switches the LED off
+  phase = LISTENING;  // The LED task switches the LED on
 }
 
 // Waits for a message. Returns true if one arrived, false on timeout.
@@ -182,13 +185,14 @@ void setup() {
   xTaskCreatePinnedToCore(ledTask, "led", 2048, NULL, 1, NULL, 0);
 
   if (!setupRadio()) {
+    phase = OFF;  // The LED stays off to show that the radio failed
     Serial.printf("[%s][ERR] Radio start failed! Check the wiring.\n", DEVICE_NAME);
     while (true) delay(1000);
   }
 
   Serial.printf("[%s] Ready. Starting in %s phase.\n", DEVICE_NAME, START_TALKING ? "TALKING" : "LISTENING");
 
-  if (START_TALKING) delay(INITIAL_START_MS);  // The LED stays off while waiting
+  if (START_TALKING) delay(INITIAL_START_MS);  // The LED stays off while waiting for the other device
   phase = START_TALKING ? TALKING : LISTENING;
 }
 
