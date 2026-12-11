@@ -9,23 +9,17 @@
 #define LISTEN_TIMEOUT_MS 0     // Resend if no answer in this time. 0 = wait forever (use on dev2)
 
 // ============================================================================
-// Radio parameters (must be identical on both devices)
+// Radio setup: only the frequency is set. Everything else (spreading factor,
+// bandwidth, coding rate, sync word, TX power) is the library's default.
 // ============================================================================
 #define SERIAL_BAUD 115200
-#define LORA_FREQ_HZ 915E6
-#define LORA_TX_POWER_DBM 17
-#define LORA_SYNC_WORD 0x12
-#define LORA_SPREADING_F 7
-#define LORA_BANDWIDTH_HZ 125E3
-#define LORA_CODING_RATE 5
+#define LORA_FREQ_HZ 915E6  // This library takes Hz
 
 // ESP32 <-> RFM95 wiring
-#define LORA_SCK_PIN 18
-#define LORA_MISO_PIN 19
-#define LORA_MOSI_PIN 23
+// SCK=18, MISO=19, MOSI=23 are the ESP32's default SPI pins, which the library uses.
 #define LORA_NSS_PIN 5
 #define LORA_RST_PIN 14
-#define LORA_DIO0_PIN -1  // NOT wired: GPIO 2 is the built-in LED, and polling doesn't need DIO0
+#define LORA_DIO0_PIN 4  // Wired like the other testers (this one only polls, so it isn't used)
 
 // LED & timing
 #define LED_PIN 2              // Built-in LED (blinking = talking, off = listening)
@@ -142,7 +136,6 @@ void setup() {
 
   randomSeed(analogRead(34) ^ micros());
 
-  SPI.begin(LORA_SCK_PIN, LORA_MISO_PIN, LORA_MOSI_PIN, LORA_NSS_PIN);
   LoRa.setPins(LORA_NSS_PIN, LORA_RST_PIN, LORA_DIO0_PIN);
 
   if (!LoRa.begin(LORA_FREQ_HZ)) {
@@ -151,12 +144,6 @@ void setup() {
     Serial.println(F("][ERR] LoRa start failed! Check wiring/frequency."));
     while (true) delay(1000);
   }
-
-  LoRa.setTxPower(LORA_TX_POWER_DBM);
-  LoRa.setSyncWord(LORA_SYNC_WORD);
-  LoRa.setSpreadingFactor(LORA_SPREADING_F);
-  LoRa.setSignalBandwidth(LORA_BANDWIDTH_HZ);
-  LoRa.setCodingRate4(LORA_CODING_RATE);
 
   Serial.print(F("["));
   Serial.print(DEVICE_NAME);
