@@ -61,6 +61,7 @@ describe("App routes", () => {
         ["/login", "Login"],
         ["/sign-up", "Sign Up"],
         ["/forgot-password", "Forgot password"],
+        ["/guide", "Install a header library"],
         ["/reset-password", "This reset link is invalid or expired. Request a new one."],
     ])("renders the route %s", (path, expectedText) => {
         renderAt(path);
@@ -126,7 +127,7 @@ describe("App routes", () => {
         ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
         expect(screen.getByRole("link", { name: "Guide" })).toHaveAttribute(
             "href",
-            "/guide/index.html",
+            "/guide",
         );
         expect(screen.getByRole("link", { name: "Contact" })).toHaveAttribute(
             "href",
@@ -157,12 +158,20 @@ describe("App routes", () => {
         ).toHaveAttribute("href", "/account");
         expect(screen.getByRole("link", { name: "Guide" })).toHaveAttribute(
             "href",
-            "/guide/index.html",
+            "/guide",
         );
         expect(screen.getByRole("link", { name: "Contact" })).toHaveAttribute(
             "href",
             "/contact",
         );
+    });
+
+    it("keeps the guide available when session loading fails", () => {
+        renderAt("/guide", null, true);
+
+        expect(
+            screen.getByRole("heading", { name: "Install a header library" }),
+        ).toBeInTheDocument();
     });
 
     it("shows a contact-admin message when session loading fails", () => {
@@ -209,7 +218,7 @@ describe("App routes", () => {
         ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
         expect(screen.getByRole("link", { name: "Guide" })).toHaveAttribute(
             "href",
-            "/guide/index.html",
+            "/guide",
         );
         expect(
             divider.compareDocumentPosition(
@@ -247,7 +256,7 @@ describe("App routes", () => {
         await user.click(screen.getByRole("button", { name: "תפריט" }));
         expect(
             screen.getByRole("link", { name: "מדריך" }),
-        ).toHaveAttribute("href", "/guide/index.html");
+        ).toHaveAttribute("href", "/guide");
         expect(screen.getByText("דן קרומקופ")).toBeInTheDocument();
         expect(screen.queryByText("(דן קרומקופ)")).not.toBeInTheDocument();
         expect(screen.queryByText("Dan Krumkop")).not.toBeInTheDocument();
@@ -271,15 +280,17 @@ describe("App routes", () => {
         },
     );
 
-    it("navigates from the contact page with the public pages menu", async () => {
+    it("navigates to the guide from the public pages menu", async () => {
         const user = userEvent.setup();
         renderAt("/contact");
 
         await user.click(screen.getByRole("button", { name: "Menu" }));
-        await user.click(screen.getByRole("link", { name: "Login" }));
+        await user.click(screen.getByRole("link", { name: "Guide" }));
 
         expect(
-            await screen.findByRole("heading", { name: "Login" }),
+            await screen.findByRole("heading", {
+                name: "Install a header library",
+            }),
         ).toBeInTheDocument();
     });
 

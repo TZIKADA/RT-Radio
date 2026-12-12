@@ -130,14 +130,9 @@ export default function AppControls() {
                         )}
                         {session && <Dropdown.Divider />}
                         <Dropdown.Item
-                            as="a"
+                            as={Link}
+                            to="/guide"
                             className="app-menu-item"
-                            href={
-                                import.meta.env.VITE_GUIDE_URL ||
-                                "/guide/index.html"
-                            }
-                            target="_blank"
-                            rel="noreferrer"
                         >
                             <i
                                 className="bi bi-journal-text app-menu-item-icon"
