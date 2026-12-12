@@ -143,17 +143,22 @@ describe("Home", () => {
         ).toBe("LI");
         expect(within(dialog).getByText("Fixes")).toBeInTheDocument();
         expect(within(dialog).getByText("v1.2.0")).toBeInTheDocument();
-        expect(within(dialog).getByText("main-header-1.2.0.zip")).toBeInTheDocument();
+        // Size of the library zip sits under the release date; the file
+        // name and type are not shown.
+        expect(within(dialog).getByText("Size").nextElementSibling).toHaveTextContent(
+            "2 KB",
+        );
+        expect(within(dialog).queryByText("main-header-1.2.0.zip")).toBeNull();
+        expect(within(dialog).queryByText(/application\/zip/)).toBeNull();
         expect(dialog.querySelector("time")).toHaveAttribute(
             "datetime",
             "2025-03-01T10:00:00Z",
         );
+        // The popup only lists the files; downloading happens from the card.
+        expect(within(dialog).queryByRole("link")).not.toBeInTheDocument();
         expect(
-            within(dialog).getByRole("link", { name: "Download file" }),
-        ).toHaveAttribute(
-            "href",
-            "https://github.com/example/main-header/releases/download/v1.2.0/main-header-1.2.0.zip",
-        );
+            within(dialog).queryByRole("button", { name: "Download" }),
+        ).not.toBeInTheDocument();
     });
 
     it("renders release notes as Markdown", async () => {
@@ -393,8 +398,7 @@ describe("Home", () => {
 
         expect(within(dialog).getByText("No description was provided."))
             .toBeInTheDocument();
-        expect(within(dialog).getByText("No files are attached to this release."))
-            .toBeInTheDocument();
+        expect(within(dialog).queryByText("Size")).toBeNull();
         expect(dialog.querySelector("time")).toBeNull();
 
         await user.click(within(dialog).getByRole("button", { name: "Close" }));

@@ -133,6 +133,11 @@ export default function Home() {
     const releaseDate = selectedHeader
         ? formatReleaseDate(selectedHeader.release.publishedAt, language)
         : null;
+    // Size of the library zip, i.e. the file the card's Download button fetches.
+    const librarySize =
+        selectedHeader?.release.assets.find(
+            (asset) => asset.downloadUrl === selectedHeader.release.libraryUrl,
+        )?.size ?? null;
 
     return (
         <Container className="py-5" style={{ maxWidth: "48rem" }}>
@@ -233,7 +238,7 @@ export default function Home() {
                                     </div>
                                 )}
                             </div>
- <dl className="release-details mb-4">
+                            <dl className="release-details mb-0">
                                 <dt>{t("releaseTag")}</dt>
                                 <dd>
                                     <code dir="ltr">
@@ -255,45 +260,18 @@ export default function Home() {
                                         </dd>
                                     </>
                                 )}
+                                {librarySize !== null && (
+                                    <>
+                                        <dt>{t("releaseSize")}</dt>
+                                        <dd>
+                                            {formatFileSize(
+                                                librarySize,
+                                                language,
+                                            )}
+                                        </dd>
+                                    </>
+                                )}
                             </dl>
-                            {selectedHeader.release.assets.length > 0 ? (
-                                <ul className="list-unstyled mb-0">
-                                    {selectedHeader.release.assets.map(
-                                        (asset) => (
-                                            <li
-                                                key={asset.downloadUrl}
-                                                className="d-flex flex-wrap justify-content-between align-items-center gap-2 py-2 border-bottom"
-                                            >
-                                                <span dir="ltr">
-                                                    <span className="fw-semibold">
-                                                        {asset.name}
-                                                    </span>
-                                                    <small className="d-block text-muted">
-                                                        {formatFileSize(
-                                                            asset.size,
-                                                            language,
-                                                        )}
-                                                        {asset.contentType &&
-                                                            ` · ${asset.contentType}`}
-                                                    </small>
-                                                </span>
-                                                <a
-                                                    href={asset.downloadUrl}
-                                                    target="_blank"
-                                                    rel="noopener noreferrer"
-                                                >
-                                                    {t("downloadAsset")}
-                                                </a>
-                                            </li>
-                                        ),
-                                    )}
-                                </ul>
-                            ) : (
-                                <p className="text-muted mb-0">
-                                    {t("noReleaseAssets")}
-                                </p>
-                            )}
-
                         </Modal.Body>
                     </>
                 )}
