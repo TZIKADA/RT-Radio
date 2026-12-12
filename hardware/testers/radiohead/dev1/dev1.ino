@@ -41,10 +41,10 @@
 #define SERIAL_BAUD 115200
 #define LED_PIN 2              // Built-in LED
 #define LED_ACTIVE_LOW false
-#define BLINK_INTERVAL_MS 80   // LED on/off time while talking
-#define TALK_HOLD_MS 500       // Minimum length of the talking phase (so the blink is visible)
+#define BLINK_INTERVAL_MS 150  // LED on/off time while talking
+#define TALK_HOLD_MS 1000      // Minimum length of the talking phase (so the blinking is clearly visible)
 #define INITIAL_START_MS 3000  // Gives the other device time to boot before the first message
-#define REPLY_BACKOFF_MS 600   // Pause after receiving a message, before answering
+#define REPLY_BACKOFF_MS 1200  // Pause after receiving a message, before answering
 
 // While a device is talking it cannot listen. Waiting longer than TALK_HOLD_MS
 // before answering makes sure the other device is listening again.
@@ -86,8 +86,8 @@ static void ledTask(void* parameter) {
         lastToggle = now;
       }
     } else {
-      blinkOn = false;
-      setLed(current == LISTENING);
+      blinkOn = (current == LISTENING);  // So that blinking starts from the real LED state
+      setLed(blinkOn);
     }
     vTaskDelay(pdMS_TO_TICKS(5));
   }
