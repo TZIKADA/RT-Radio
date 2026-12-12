@@ -25,7 +25,7 @@ vi.mock("../../src/lib/supabase", () => ({
 const radio = {
     id: 7,
     name: "Radio",
-    protocol: 2,
+    protocol: "radiolib",
     created_at: "2026-01-02T10:00:00Z",
 };
 
@@ -85,7 +85,9 @@ describe("Devices", () => {
         ).toBeInTheDocument();
         expect(supabaseMocks.from).toHaveBeenCalledWith("devices");
         expect(screen.getByDisplayValue("Radio")).toBeInTheDocument();
-        expect(screen.getByDisplayValue("2")).toBeInTheDocument();
+        expect(
+            screen.getByDisplayValue("RadioLib (RadioLib.h)"),
+        ).toBeInTheDocument();
     });
 
     it("shows an empty state when there are no devices", async () => {
@@ -113,7 +115,12 @@ describe("Devices", () => {
     it("adds a device owned by the signed-in user", async () => {
         const user = userEvent.setup();
         supabaseMocks.single.mockResolvedValue({
-            data: { id: 8, name: "Sensor", protocol: 3, created_at: radio.created_at },
+            data: {
+                id: 8,
+                name: "Sensor",
+                protocol: "radiohead",
+                created_at: radio.created_at,
+            },
             error: null,
         });
         renderDevices();
@@ -122,14 +129,21 @@ describe("Devices", () => {
         const form = screen.getByRole("heading", { name: "Add device" })
             .parentElement as HTMLElement;
         await user.type(within(form).getByLabelText("Device name"), " Sensor ");
-        await user.clear(within(form).getByLabelText("Protocol"));
-        await user.type(within(form).getByLabelText("Protocol"), "3");
-        await user.click(within(form).getByRole("button", { name: "Add device" }));
+        expect(within(form).getByLabelText("Protocol")).toHaveDisplayValue(
+            "Mistry (LoRa.h)",
+        );
+        await user.selectOptions(
+            within(form).getByLabelText("Protocol"),
+            "RadioHead (RH_RF95.h)",
+        );
+        await user.click(
+            within(form).getByRole("button", { name: "Add device" }),
+        );
 
         expect(supabaseMocks.insert).toHaveBeenCalledWith({
             owner_id: "user-1",
             name: "Sensor",
-            protocol: 3,
+            protocol: "radiohead",
         });
         expect(await screen.findByText("Device added.")).toBeInTheDocument();
         expect(
@@ -140,7 +154,7 @@ describe("Devices", () => {
     it("saves changes to a device's name and protocol", async () => {
         const user = userEvent.setup();
         supabaseMocks.single.mockResolvedValue({
-            data: { ...radio, name: "Base radio", protocol: 5 },
+            data: { ...radio, name: "Base radio", protocol: "radiohead" },
             error: null,
         });
         renderDevices();
@@ -148,14 +162,15 @@ describe("Devices", () => {
         const name = await screen.findByDisplayValue("Radio");
         await user.clear(name);
         await user.type(name, "Base radio");
-        const protocol = screen.getByDisplayValue("2");
-        await user.clear(protocol);
-        await user.type(protocol, "5");
+        await user.selectOptions(
+            screen.getByDisplayValue("RadioLib (RadioLib.h)"),
+            "RadioHead (RH_RF95.h)",
+        );
         await user.click(screen.getByRole("button", { name: "Save changes" }));
 
         expect(supabaseMocks.update).toHaveBeenCalledWith({
             name: "Base radio",
-            protocol: 5,
+            protocol: "radiohead",
         });
         expect(supabaseMocks.eq).toHaveBeenCalledWith("id", 7);
         expect(await screen.findByText("Changes saved.")).toBeInTheDocument();
@@ -164,16 +179,42 @@ describe("Devices", () => {
         ).toBeInTheDocument();
     });
 
-    it("rejects an invalid protocol without calling Supabase", async () => {
-        const user = userEvent.setup();
+    it("offers exactly the supported protocols", async () => {
         renderDevices();
 
-        const protocol = await screen.findByDisplayValue("2");
-        await user.clear(protocol);
-        await user.type(protocol, "1.5");
+        const select = await screen.findByDisplayValue("RadioLib (RadioLib.h)");
+        expect(
+            within(select)
+                .getAllByRole("option")
+                .map((o) => o.textContent),
+        ).toEqual([
+            "Mistry (LoRa.h)",
+            "RadioHead (RH_RF95.h)",
+            "RadioLib (RadioLib.h)",
+        ]);
+    });
+
+    it("keeps a stored protocol that is no longer in the list", async () => {
+        const user = userEvent.setup();
+        supabaseMocks.order.mockResolvedValue({
+            data: [{ ...radio, protocol: "future" }],
+            error: null,
+        });
+        supabaseMocks.single.mockResolvedValue({
+            data: { ...radio, protocol: "future" },
+            error: null,
+        });
+        renderDevices();
+
+        expect(
+            await screen.findByDisplayValue("Unknown (future)"),
+        ).toBeInTheDocument();
         await user.click(screen.getByRole("button", { name: "Save changes" }));
 
-        expect(supabaseMocks.update).not.toHaveBeenCalled();
+        expect(supabaseMocks.update).toHaveBeenCalledWith({
+            name: "Radio",
+            protocol: "future",
+        });
     });
 
     it("shows an error when saving fails", async () => {

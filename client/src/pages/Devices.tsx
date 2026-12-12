@@ -8,12 +8,24 @@ import { logAppError } from "../lib/errors";
 import { supabase } from "../lib/supabase";
 
 const DEVICE_COLUMNS = "id,name,protocol,created_at";
-const MAX_PROTOCOL = 2147483647; // Postgres int4
+
+// Mirrors the `radio_protocol` enum of the API. Add new protocols here when
+// the enum gains values.
+const PROTOCOLS = [
+    { value: "mistry", label: "Mistry (LoRa.h)" },
+    { value: "radiohead", label: "RadioHead (RH_RF95.h)" },
+    { value: "radiolib", label: "RadioLib (RadioLib.h)" },
+] as const;
+const DEFAULT_PROTOCOL = PROTOCOLS[0].value;
+
+function isKnownProtocol(value: string) {
+    return PROTOCOLS.some((option) => option.value === value);
+}
 
 type Device = {
     id: number;
     name: string;
-    protocol: number;
+    protocol: string;
     createdAt: string;
 };
 
@@ -26,7 +38,7 @@ function parseDevice(value: unknown): Device {
         !("name" in value) ||
         typeof value.name !== "string" ||
         !("protocol" in value) ||
-        typeof value.protocol !== "number" ||
+        typeof value.protocol !== "string" ||
         !("created_at" in value) ||
         typeof value.created_at !== "string"
     ) {
@@ -41,13 +53,37 @@ function parseDevice(value: unknown): Device {
     };
 }
 
-// `protocol` is an int4 column: accept only whole numbers inside its range.
-function parseProtocol(text: string): number | null {
-    const trimmed = text.trim();
-    if (!/^\d+$/.test(trimmed)) return null;
+type ProtocolSelectProps = {
+    value: string;
+    onChange: (value: string) => void;
+    // The protocol a saved device already has. If the API returns a value this
+    // client does not know yet, it stays selectable instead of being lost.
+    current?: string;
+};
 
-    const protocol = Number(trimmed);
-    return protocol <= MAX_PROTOCOL ? protocol : null;
+function ProtocolSelect({ value, onChange, current }: ProtocolSelectProps) {
+    const { t } = useTranslation();
+    const isUnknown = current !== undefined && !isKnownProtocol(current);
+
+    return (
+        <Form.Select
+            dir="ltr"
+            value={value}
+            onChange={(event) => onChange(event.target.value)}
+            required
+        >
+            {isUnknown && (
+                <option value={current}>
+                    {t("unknownProtocol")} ({current})
+                </option>
+            )}
+            {PROTOCOLS.map((option) => (
+                <option key={option.value} value={option.value}>
+                    {option.label}
+                </option>
+            ))}
+        </Form.Select>
+    );
 }
 
 function formatDate(date: string, language: string) {
@@ -68,7 +104,7 @@ type DeviceCardProps = {
 function DeviceCard({ device, onSaved, onDelete }: DeviceCardProps) {
     const { language, t } = useTranslation();
     const [name, setName] = useState(device.name);
-    const [protocol, setProtocol] = useState(String(device.protocol));
+    const [protocol, setProtocol] = useState(device.protocol);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [message, setMessage] = useState<string | null>(null);
@@ -80,8 +116,11 @@ function DeviceCard({ device, onSaved, onDelete }: DeviceCardProps) {
         setMessage(null);
 
         const nextName = name.trim();
-        const nextProtocol = parseProtocol(protocol);
-        if (nextProtocol === null) {
+        const nextProtocol = protocol;
+        if (
+            !isKnownProtocol(nextProtocol) &&
+            nextProtocol !== device.protocol
+        ) {
             setError(t("invalidProtocol"));
             return;
         }
@@ -100,7 +139,7 @@ function DeviceCard({ device, onSaved, onDelete }: DeviceCardProps) {
 
             const saved = parseDevice(data);
             setName(saved.name);
-            setProtocol(String(saved.protocol));
+            setProtocol(saved.protocol);
             setMessage(t("deviceSaved"));
             onSaved(saved);
         } catch (updateFailure) {
@@ -155,17 +194,10 @@ function DeviceCard({ device, onSaved, onDelete }: DeviceCardProps) {
                         controlId={`device-${device.id}-protocol`}
                     >
                         <Form.Label>{t("deviceProtocol")}</Form.Label>
-                        <Form.Control
-                            type="number"
-                            dir="ltr"
-                            min={0}
-                            max={MAX_PROTOCOL}
-                            step={1}
+                        <ProtocolSelect
                             value={protocol}
-                            onChange={(event) =>
-                                setProtocol(event.target.value)
-                            }
-                            required
+                            onChange={setProtocol}
+                            current={device.protocol}
                         />
                         <Form.Text muted>{t("deviceProtocolHelp")}</Form.Text>
                     </Form.Group>
@@ -197,7 +229,7 @@ export default function Devices() {
     const [loadError, setLoadError] = useState(false);
 
     const [newName, setNewName] = useState("");
-    const [newProtocol, setNewProtocol] = useState("0");
+    const [newProtocol, setNewProtocol] = useState<string>(DEFAULT_PROTOCOL);
     const [addBusy, setAddBusy] = useState(false);
     const [addError, setAddError] = useState<string | null>(null);
     const [addMessage, setAddMessage] = useState<string | null>(null);
@@ -243,8 +275,8 @@ export default function Devices() {
         setAddMessage(null);
 
         const name = newName.trim();
-        const protocol = parseProtocol(newProtocol);
-        if (protocol === null) {
+        const protocol = newProtocol;
+        if (!isKnownProtocol(protocol)) {
             setAddError(t("invalidProtocol"));
             return;
         }
@@ -262,7 +294,7 @@ export default function Devices() {
             const created = parseDevice(data);
             setDevices((current) => [...current, created]);
             setNewName("");
-            setNewProtocol("0");
+            setNewProtocol(DEFAULT_PROTOCOL);
             setAddMessage(t("deviceAddedMessage"));
         } catch (addFailure) {
             logAppError("Adding device failed", addFailure);
@@ -347,17 +379,9 @@ export default function Devices() {
                                 controlId="new-device-protocol"
                             >
                                 <Form.Label>{t("deviceProtocol")}</Form.Label>
-                                <Form.Control
-                                    type="number"
-                                    dir="ltr"
-                                    min={0}
-                                    max={MAX_PROTOCOL}
-                                    step={1}
+                                <ProtocolSelect
                                     value={newProtocol}
-                                    onChange={(event) =>
-                                        setNewProtocol(event.target.value)
-                                    }
-                                    required
+                                    onChange={setNewProtocol}
                                 />
                                 <Form.Text muted>
                                     {t("deviceProtocolHelp")}
