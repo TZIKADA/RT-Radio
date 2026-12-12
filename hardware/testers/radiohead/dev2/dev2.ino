@@ -11,10 +11,15 @@
  * Device 1 starts in the TALKING phase, device 2 starts in the LISTENING phase
  * (see the device configuration below).
  *
- * Wiring (RFM95 -> ESP32):
+ * Wiring (RFM95 -> ESP32), same as the Random Nerd Tutorials ESP32 + RFM95 guide
+ * except for DIO0:
  *   3.3V -> 3.3V    GND  -> GND
  *   SCK  -> GPIO 18 MISO -> GPIO 19    MOSI -> GPIO 23
  *   NSS  -> GPIO 5  RST  -> GPIO 14    DIO0 -> GPIO 4
+ *
+ * The tutorial wires DIO0 to GPIO 2, but GPIO 2 is also the built-in LED on most
+ * ESP32 DevKit boards. Blinking the LED would fight the radio's DIO0 output, so
+ * DIO0 is moved to GPIO 4 here.
  */
 
 #include <SPI.h>
@@ -33,7 +38,7 @@
 #define LORA_FREQ_MHZ 915.0  // This library takes the frequency in MHz
 #define LORA_NSS_PIN 5
 #define LORA_RST_PIN 14
-#define LORA_DIO0_PIN 4  // GPIO 2 is the built-in LED, so DIO0 uses GPIO 4
+#define LORA_DIO0_PIN 4  // The tutorial uses GPIO 2, but that pin is the built-in LED
 
 // ============================================================================
 // General configuration
