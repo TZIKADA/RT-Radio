@@ -1,9 +1,32 @@
+// =======
+// Imports
+// =======
+#include <Arduino.h>
+#include <ArduinoJson.h>
+#include <HTTPClient.h>
+#include <WiFi.h>
+#include <WiFiClientSecure.h>
+
+#include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cstddef>
-#include <iostream>
 #include <string>
+#include <utility>
 #include <vector>
 
+// =============
+// Configuration
+// =============
+#define WIFI_SSID ""
+#define WIFI_PASSWORD ""
+
+#define SUPABASE_URL ""
+#define SUPABASE_API_KEY ""
+
+// ====
+// Data
+// ====
 enum class Protocol {
   Mistry,
   RadioHead,
@@ -66,8 +89,12 @@ public:
   LoraMsgBuf &msg_buf() noexcept { return msg_buf_; }
   void set_msg_buf(LoraMsgBuf msg_buf) { msg_buf_ = std::move(msg_buf); }
 
-  int msg_start() const noexcept { return msg_start_; }
-  void msg_start(int msg_start_) noexcept { msg_start_ = msg_start; }
+  const std::chrono::system_clock::time_point &msg_start() const noexcept {
+    return msg_start_;
+  }
+  void set_msg_start(std::chrono::system_clock::time_point msg_start) noexcept {
+    msg_start_ = msg_start;
+  }
 
 private:
   std::vector<Device> queue_{};
@@ -93,6 +120,42 @@ private:
   std::vector<Device> devices_{};
 };
 
-int setup() { return 0; }
+struct SupabaseClient {
+  String url;
+  String apiKey;
+  String authToken;
+  String restPath;
+  WiFiClientSecure *ssl;
+};
+
+SupabaseClient supabase;
+
+void initSupabase(SupabaseClient &sb, WiFiClientSecure &client) {
+  sb.url = SUPABASE_URL;
+  sb.apiKey = SUPABASE_API_KEY;
+  sb.authToken = SUPABASE_AUTH_TOKEN;
+  sb.restPath = SUPABASE_REST_PATH;
+  sb.ssl = &client;
+}
+
+int setup() {
+  Serial.begin(115200);
+
+  // Connect to Wi-Fi
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  Serial.print("Connecting to Wi-Fi");
+  while (WiFi.status() != WL_CONNECTED) {
+    Serial.print(".");
+    delay(300);
+  }
+  Serial.println();
+
+  // Configure SSL client
+  ssl_client.setInsecure();
+  ssl_client.setConnectionTimeout(1000);
+  ssl_client.setHandshakeTimeout(5);
+
+  initSupabase(supabase, ssl_client);
+}
 
 int loop() { return 0; }
