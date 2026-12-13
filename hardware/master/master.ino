@@ -2,7 +2,7 @@
 // Imports
 // =======
 #include <Arduino.h>
-#include <ArduinoJson.h> // v7.x
+#include <ArduinoJson.h>  // v7.x
 #include <HTTPClient.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
@@ -22,7 +22,7 @@
 #define WIFI_SSID ""
 #define WIFI_PASSWORD ""
 
-#define SUPABASE_URL "" // e.g. https://xxxx.supabase.co (no trailing slash)
+#define SUPABASE_URL ""  // e.g. https://xxxx.supabase.co (no trailing slash)
 #define SUPABASE_API_KEY ""
 // Optional user JWT (if your RLS policies need an authenticated user).
 // Leave empty to fall back to the API key.
@@ -40,19 +40,33 @@ enum class Protocol {
 
 class LoraMsgBuf {
 public:
-  double freq_mhz() const noexcept { return freq_mhz_; }
-  void set_freq_mhz(double freq_mhz) noexcept { freq_mhz_ = freq_mhz; }
+  double freq_mhz() const noexcept {
+    return freq_mhz_;
+  }
+  void set_freq_mhz(double freq_mhz) noexcept {
+    freq_mhz_ = freq_mhz;
+  }
 
-  int baud() const noexcept { return baud_; }
-  void set_baud(int baud) noexcept { baud_ = baud; }
+  int baud() const noexcept {
+    return baud_;
+  }
+  void set_baud(int baud) noexcept {
+    baud_ = baud;
+  }
 
-  int spreading_factor() const noexcept { return spreading_factor_; }
+  int spreading_factor() const noexcept {
+    return spreading_factor_;
+  }
   void set_spreading_factor(int spreading_factor) noexcept {
     spreading_factor_ = spreading_factor;
   }
 
-  const std::string &payload() const noexcept { return payload_; }
-  void set_payload(std::string payload) { payload_ = std::move(payload); }
+  const std::string &payload() const noexcept {
+    return payload_;
+  }
+  void set_payload(std::string payload) {
+    payload_ = std::move(payload);
+  }
 
 private:
   double freq_mhz_{};
@@ -63,17 +77,33 @@ private:
 
 class Device {
 public:
-  int id() const noexcept { return id_; }
-  void set_id(int id) noexcept { id_ = id; }
+  int id() const noexcept {
+    return id_;
+  }
+  void set_id(int id) noexcept {
+    id_ = id;
+  }
 
-  int owner_id() const noexcept { return owner_id_; }
-  void set_owner_id(int owner_id) noexcept { owner_id_ = owner_id; }
+  int owner_id() const noexcept {
+    return owner_id_;
+  }
+  void set_owner_id(int owner_id) noexcept {
+    owner_id_ = owner_id;
+  }
 
-  const std::string &name() const noexcept { return name_; }
-  void set_name(std::string name) { name_ = std::move(name); }
+  const std::string &name() const noexcept {
+    return name_;
+  }
+  void set_name(std::string name) {
+    name_ = std::move(name);
+  }
 
-  Protocol protocol() const noexcept { return protocol_; }
-  void set_protocol(Protocol protocol) noexcept { protocol_ = protocol; }
+  Protocol protocol() const noexcept {
+    return protocol_;
+  }
+  void set_protocol(Protocol protocol) noexcept {
+    protocol_ = protocol;
+  }
 
 private:
   int id_{};
@@ -84,15 +114,29 @@ private:
 
 class Interface {
 public:
-  const std::vector<Device> &queue() const noexcept { return queue_; }
-  std::vector<Device> &queue() noexcept { return queue_; }
+  const std::vector<Device> &queue() const noexcept {
+    return queue_;
+  }
+  std::vector<Device> &queue() noexcept {
+    return queue_;
+  }
 
-  std::size_t current() const noexcept { return current_; }
-  void set_current(std::size_t current) noexcept { current_ = current; }
+  std::size_t current() const noexcept {
+    return current_;
+  }
+  void set_current(std::size_t current) noexcept {
+    current_ = current;
+  }
 
-  const LoraMsgBuf &msg_buf() const noexcept { return msg_buf_; }
-  LoraMsgBuf &msg_buf() noexcept { return msg_buf_; }
-  void set_msg_buf(LoraMsgBuf msg_buf) { msg_buf_ = std::move(msg_buf); }
+  const LoraMsgBuf &msg_buf() const noexcept {
+    return msg_buf_;
+  }
+  LoraMsgBuf &msg_buf() noexcept {
+    return msg_buf_;
+  }
+  void set_msg_buf(LoraMsgBuf msg_buf) {
+    msg_buf_ = std::move(msg_buf);
+  }
 
   const std::chrono::system_clock::time_point &msg_start() const noexcept {
     return msg_start_;
@@ -110,14 +154,26 @@ private:
 
 class User {
 public:
-  int id() const noexcept { return id_; }
-  void set_id(int id) noexcept { id_ = id; }
+  int id() const noexcept {
+    return id_;
+  }
+  void set_id(int id) noexcept {
+    id_ = id;
+  }
 
-  const std::string &name() const noexcept { return name_; }
-  void set_name(std::string name) { name_ = std::move(name); }
+  const std::string &name() const noexcept {
+    return name_;
+  }
+  void set_name(std::string name) {
+    name_ = std::move(name);
+  }
 
-  const std::vector<Device> &devices() const noexcept { return devices_; }
-  std::vector<Device> &devices() noexcept { return devices_; }
+  const std::vector<Device> &devices() const noexcept {
+    return devices_;
+  }
+  std::vector<Device> &devices() noexcept {
+    return devices_;
+  }
 
 private:
   int id_{};
@@ -162,7 +218,7 @@ bool supabaseGet(SupabaseClient &sb, const String &table, const String &query,
   }
 
   HTTPClient http;
-  http.useHTTP10(true); // avoids chunked encoding so the stream parses cleanly
+  http.useHTTP10(true);  // avoids chunked encoding so the stream parses cleanly
   if (!http.begin(*sb.ssl, endpoint)) {
     Serial.println("HTTP begin failed: " + endpoint);
     return false;
@@ -180,7 +236,7 @@ bool supabaseGet(SupabaseClient &sb, const String &table, const String &query,
   }
 
   DeserializationError err = deserializeJson(
-      doc, http.getStream(), DeserializationOption::Filter(filter));
+    doc, http.getStream(), DeserializationOption::Filter(filter));
   http.end();
 
   if (err) {
@@ -196,7 +252,9 @@ static bool parseProtocol(const char *raw, Protocol &out) {
   }
   std::string s(raw);
   std::transform(s.begin(), s.end(), s.begin(),
-                 [](unsigned char c) { return std::tolower(c); });
+                 [](unsigned char c) {
+                   return std::tolower(c);
+                 });
   if (s == "mistry") {
     out = Protocol::Mistry;
   } else if (s == "radiohead") {
@@ -256,7 +314,7 @@ bool fetchDevices(SupabaseClient &sb, std::vector<User> &us,
   for (JsonObject row : doc.as<JsonArray>()) {
     auto it = uuidToIndex.find(row["owner_id"].as<std::string>());
     if (it == uuidToIndex.end()) {
-      continue; // owner inactive or unknown
+      continue;  // owner inactive or unknown
     }
     User &owner = us[it->second];
 
@@ -269,7 +327,7 @@ bool fetchDevices(SupabaseClient &sb, std::vector<User> &us,
 
     Device d;
     d.set_id(row["id"].as<int>());
-    d.set_owner_id(owner.id()); // int id, not the uuid
+    d.set_owner_id(owner.id());  // int id, not the uuid
     d.set_name(row["name"] | "");
     d.set_protocol(proto);
     owner.devices().push_back(std::move(d));
@@ -330,7 +388,7 @@ void setup() {
 
   // Configure SSL client
   ssl_client.setInsecure();
-  ssl_client.setTimeout(10); // seconds (read timeout)
+  ssl_client.setTimeout(10);  // seconds (read timeout)
   ssl_client.setHandshakeTimeout(5);
 
   initSupabase(supabase, ssl_client);
