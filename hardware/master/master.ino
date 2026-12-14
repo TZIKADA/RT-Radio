@@ -1,7 +1,6 @@
 // =======
 // Imports
 // =======
-#include <ArduinoJson.h>  // v7.x
 #include <HTTPClient.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
@@ -10,6 +9,8 @@
 #include <cctype>
 #include <chrono>
 #include <cstddef>
+#include <cstdlib>
+#include <functional>
 #include <map>
 #include <string>
 #include <utility>
@@ -29,8 +30,7 @@ constexpr const char *WIFI_PASSWORD = "";
 constexpr unsigned long WIFI_POLL_MS = 300;  // delay between connect checks
 
 // --- Supabase ---
-constexpr const char *SUPABASE_URL =
-  "";  // e.g. https://xxxx.supabase.co (no trailing slash)
+constexpr const char *SUPABASE_URL = "";  // e.g. https://xxxx.supabase.co (no trailing slash)
 constexpr const char *SUPABASE_API_KEY = "";
 // Optional user JWT (if your RLS policies need an authenticated user).
 // Leave empty to fall back to the API key.
@@ -41,8 +41,8 @@ constexpr const char *SUPABASE_REST_PATH = "/rest/v1";
 constexpr int SSL_READ_TIMEOUT_S = 10;
 constexpr int SSL_HANDSHAKE_TIMEOUT_S = 5;
 
-// --- LoRa interfaces (manually configured, never fetched from the database)
-// --- Every interface handles every protocol. Add, remove or edit entries in
+// --- LoRa interfaces (manually configured, never fetched from the database) ---
+// Every interface handles every protocol. Add, remove or edit entries in
 // INTERFACE_CONFIGS; everything else sizes itself from it.
 struct InterfaceConfig {
   const char *name;
@@ -208,24 +208,121 @@ void initSupabase(SupabaseClient &sb, WiFiClientSecure &client) {
   sb.ssl = &client;
 }
 
-// Performs GET {url}{restPath}/{table}?{query} and parses the JSON array
-// response into `doc`, keeping only the fields allowed by `filter`.
-bool supabaseGet(SupabaseClient &sb, const String &table, const String &query,
-                 JsonDocument &filter, JsonDocument &doc) {
+// Minimal streaming CSV parser (RFC 4180: quoted fields, "" escapes, LF/CRLF).
+// The first row is the header; every later row is passed to the handler, which
+// reads values by column name via get()/get_int() while it runs.
+class CsvParser {
+public:
+  using RowHandler = std::function<void(const CsvParser &)>;
+
+  explicit CsvParser(RowHandler onRow)
+    : on_row_(std::move(onRow)) {}
+
+  void feed(char c) {
+    if (in_quotes_) {
+      if (quote_pending_) {
+        quote_pending_ = false;
+        if (c == '"') {  // escaped quote ("")
+          field_ += '"';
+          return;
+        }
+        in_quotes_ = false;  // that quote closed the field; handle c below
+      } else {
+        if (c == '"') {
+          quote_pending_ = true;
+        } else {
+          field_ += c;
+        }
+        return;
+      }
+    }
+
+    switch (c) {
+      case '"':
+        if (field_.empty()) {
+          in_quotes_ = true;
+        } else {
+          field_ += c;
+        }
+        break;
+      case ',':
+        end_field();
+        break;
+      case '\r':
+        break;
+      case '\n':
+        if (!fields_.empty() || !field_.empty()) {  // skip blank lines
+          end_row();
+        }
+        break;
+      default:
+        field_ += c;
+    }
+  }
+
+  // Call once after the last byte to flush a final row with no trailing newline.
+  void finish() {
+    if (!fields_.empty() || !field_.empty()) {
+      end_row();
+    }
+  }
+
+  // Value of the named column in the current row ("" if missing).
+  std::string get(const char *column) const {
+    for (std::size_t i = 0; i < header_.size() && i < fields_.size(); ++i) {
+      if (header_[i] == column) {
+        return fields_[i];
+      }
+    }
+    return "";
+  }
+  int get_int(const char *column) const {
+    return std::atoi(get(column).c_str());
+  }
+
+private:
+  void end_field() {
+    fields_.push_back(std::move(field_));
+    field_.clear();
+  }
+  void end_row() {
+    end_field();
+    if (!have_header_) {
+      header_ = std::move(fields_);
+      have_header_ = true;
+    } else if (on_row_) {
+      on_row_(*this);
+    }
+    fields_.clear();
+  }
+
+  RowHandler on_row_;
+  std::vector<std::string> header_{};
+  std::vector<std::string> fields_{};
+  std::string field_{};
+  bool have_header_ = false;
+  bool in_quotes_ = false;
+  bool quote_pending_ = false;
+};
+
+// Performs GET {url}{restPath}/{table}?{query} as CSV and streams the response
+// through a CsvParser, calling `onRow` once per data row.
+bool supabaseGetCsv(SupabaseClient &sb, const String &table,
+                    const String &query, const CsvParser::RowHandler &onRow) {
   String endpoint = sb.url + sb.restPath + "/" + table;
   if (query.length()) {
     endpoint += "?" + query;
   }
 
   HTTPClient http;
-  http.useHTTP10(true);  // avoids chunked encoding so the stream parses cleanly
+  http.useHTTP10(true);  // avoids chunked encoding so the body streams raw
   if (!http.begin(*sb.ssl, endpoint)) {
     Serial.println("HTTP begin failed: " + endpoint);
     return false;
   }
   http.addHeader("apikey", sb.apiKey);
   http.addHeader("Authorization", "Bearer " + sb.authToken);
-  http.addHeader("Accept", "application/json");
+  http.addHeader("Accept", "text/csv");
 
   int code = http.GET();
   if (code != HTTP_CODE_OK) {
@@ -235,14 +332,30 @@ bool supabaseGet(SupabaseClient &sb, const String &table, const String &query,
     return false;
   }
 
-  DeserializationError err = deserializeJson(
-    doc, http.getStream(), DeserializationOption::Filter(filter));
-  http.end();
+  CsvParser parser(onRow);
+  WiFiClient &stream = http.getStream();
+  const unsigned long idleLimitMs = SSL_READ_TIMEOUT_S * 1000UL;
+  unsigned long lastDataMs = millis();
+  uint8_t buf[256];
 
-  if (err) {
-    Serial.printf("JSON error (%s): %s\n", table.c_str(), err.c_str());
-    return false;
+  while (http.connected() || stream.available()) {
+    int n = stream.read(buf, sizeof(buf));
+    if (n <= 0) {
+      if (millis() - lastDataMs > idleLimitMs) {
+        Serial.printf("GET %s timed out\n", table.c_str());
+        http.end();
+        return false;
+      }
+      delay(1);
+      continue;
+    }
+    lastDataMs = millis();
+    for (int k = 0; k < n; ++k) {
+      parser.feed(static_cast<char>(buf[k]));
+    }
   }
+  parser.finish();
+  http.end();
   return true;
 }
 
@@ -271,25 +384,20 @@ static bool parseProtocol(const char *raw, Protocol &out) {
 // is needed because devices.owner_id is a uuid but our Device uses the int id.
 bool fetchUsers(SupabaseClient &sb, std::vector<User> &out,
                 std::map<std::string, std::size_t> &uuidToIndex) {
-  JsonDocument filter;
-  filter[0]["id"] = true;
-  filter[0]["uuid"] = true;
-  filter[0]["name"] = true;
-
-  JsonDocument doc;
-  if (!supabaseGet(sb, "users", "select=id,uuid,name&active=eq.true&order=id",
-                   filter, doc)) {
-    return false;
-  }
-
   out.clear();
   uuidToIndex.clear();
-  for (JsonObject row : doc.as<JsonArray>()) {
-    User u;
-    u.set_id(row["id"].as<int>());
-    u.set_name(row["name"] | "");
-    uuidToIndex[row["uuid"].as<std::string>()] = out.size();
-    out.push_back(std::move(u));
+
+  bool ok = supabaseGetCsv(
+    sb, "users", "select=id,uuid,name&active=eq.true&order=id",
+    [&](const CsvParser &row) {
+      User u;
+      u.set_id(row.get_int("id"));
+      u.set_name(row.get("name"));
+      uuidToIndex[row.get("uuid")] = out.size();
+      out.push_back(std::move(u));
+    });
+  if (!ok) {
+    return false;
   }
   Serial.printf("Fetched %u users\n", (unsigned)out.size());
   return true;
@@ -298,40 +406,34 @@ bool fetchUsers(SupabaseClient &sb, std::vector<User> &out,
 // Fetch devices and attach each one to its owner.
 bool fetchDevices(SupabaseClient &sb, std::vector<User> &us,
                   const std::map<std::string, std::size_t> &uuidToIndex) {
-  JsonDocument filter;
-  filter[0]["id"] = true;
-  filter[0]["owner_id"] = true;
-  filter[0]["protocol"] = true;
-  filter[0]["name"] = true;
-
-  JsonDocument doc;
-  if (!supabaseGet(sb, "devices", "select=id,owner_id,protocol,name&order=id",
-                   filter, doc)) {
-    return false;
-  }
-
   std::size_t count = 0;
-  for (JsonObject row : doc.as<JsonArray>()) {
-    auto it = uuidToIndex.find(row["owner_id"].as<std::string>());
-    if (it == uuidToIndex.end()) {
-      continue;  // owner inactive or unknown
-    }
-    User &owner = us[it->second];
 
-    Protocol proto;
-    if (!parseProtocol(row["protocol"] | (const char *)nullptr, proto)) {
-      Serial.printf("Skipping device %d: unknown protocol\n",
-                    row["id"].as<int>());
-      continue;
-    }
+  bool ok = supabaseGetCsv(
+    sb, "devices", "select=id,owner_id,protocol,name&order=id",
+    [&](const CsvParser &row) {
+      auto it = uuidToIndex.find(row.get("owner_id"));
+      if (it == uuidToIndex.end()) {
+        return;  // owner inactive or unknown
+      }
+      User &owner = us[it->second];
 
-    Device d;
-    d.set_id(row["id"].as<int>());
-    d.set_owner_id(owner.id());  // int id, not the uuid
-    d.set_name(row["name"] | "");
-    d.set_protocol(proto);
-    owner.devices().push_back(std::move(d));
-    ++count;
+      Protocol proto;
+      if (!parseProtocol(row.get("protocol").c_str(), proto)) {
+        Serial.printf("Skipping device %d: unknown protocol\n",
+                      row.get_int("id"));
+        return;
+      }
+
+      Device d;
+      d.set_id(row.get_int("id"));
+      d.set_owner_id(owner.id());  // int id, not the uuid
+      d.set_name(row.get("name"));
+      d.set_protocol(proto);
+      owner.devices().push_back(std::move(d));
+      ++count;
+    });
+  if (!ok) {
+    return false;
   }
   Serial.printf("Fetched %u devices\n", (unsigned)count);
   return true;
@@ -389,4 +491,5 @@ void setup() {
   }
 }
 
-void loop() {}
+void loop() {
+}
