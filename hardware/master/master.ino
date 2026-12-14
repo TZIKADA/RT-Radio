@@ -18,15 +18,50 @@
 // =============
 // Configuration
 // =============
-#define WIFI_SSID ""
-#define WIFI_PASSWORD ""
+// All tunable settings live in this section.
 
-#define SUPABASE_URL ""  // e.g. https://xxxx.supabase.co (no trailing slash)
-#define SUPABASE_API_KEY ""
+// --- Serial ---
+constexpr unsigned long SERIAL_BAUD = 115200;
+
+// --- Wi-Fi ---
+constexpr const char *WIFI_SSID = "";
+constexpr const char *WIFI_PASSWORD = "";
+constexpr unsigned long WIFI_POLL_MS = 300;  // delay between connect checks
+
+// --- Supabase ---
+constexpr const char *SUPABASE_URL = "";  // e.g. https://xxxx.supabase.co (no trailing slash)
+constexpr const char *SUPABASE_API_KEY = "";
 // Optional user JWT (if your RLS policies need an authenticated user).
 // Leave empty to fall back to the API key.
-#define SUPABASE_AUTH_TOKEN ""
-#define SUPABASE_REST_PATH "/rest/v1"
+constexpr const char *SUPABASE_AUTH_TOKEN = "";
+constexpr const char *SUPABASE_REST_PATH = "/rest/v1";
+
+// --- TLS client ---
+constexpr int SSL_READ_TIMEOUT_S = 10;
+constexpr int SSL_HANDSHAKE_TIMEOUT_S = 5;
+
+// --- LoRa interfaces (manually configured, never fetched from the database) ---
+// Every interface handles every protocol. Add, remove or edit entries in
+// INTERFACE_CONFIGS; everything else sizes itself from it.
+struct InterfaceConfig {
+  const char *name;
+  int pin_cs;
+  int pin_irq;
+  int pin_rst;
+  int pin_busy;
+  double freq_mhz;
+  int baud;
+  int spreading_factor;
+};
+
+// Fields: name, CS, IRQ, RST, BUSY, freq MHz, baud, spreading factor.
+// NOTE: pin numbers and radio parameters below are placeholders.
+constexpr InterfaceConfig INTERFACE_CONFIGS[] = {
+  {"lora0", 5, 4, 14, 13, 868.0, 9600, 7},
+  {"lora1", 15, 16, 17, 18, 915.0, 9600, 9},
+};
+constexpr std::size_t INTERFACE_COUNT =
+  sizeof(INTERFACE_CONFIGS) / sizeof(INTERFACE_CONFIGS[0]);
 
 // ====
 // Data
@@ -141,22 +176,11 @@ private:
   std::vector<Device> devices_{};
 };
 
-// Static, hand-written description of one physical LoRa radio. These are
-// defined in the table below and are never fetched from the database.
-struct InterfaceConfig {
-  const char *name;
-  int pin_cs;
-  int pin_irq;
-  int pin_rst;
-  int pin_busy;
-  double freq_mhz;
-  int baud;
-  int spreading_factor;
-};
-
 class Interface {
 public:
-  explicit Interface(const InterfaceConfig &config) : config_(config) {
+  // Applies a hardware config and seeds the message buffer from it.
+  void configure(const InterfaceConfig &config) {
+    config_ = config;
     msg_buf_.set_freq_mhz(config.freq_mhz);
     msg_buf_.set_baud(config.baud);
     msg_buf_.set_spreading_factor(config.spreading_factor);
@@ -184,24 +208,10 @@ public:
   }
 
 private:
-  InterfaceConfig config_;
+  InterfaceConfig config_{};
   LoraMsgBuf msg_buf_{};
   std::chrono::system_clock::time_point msg_start_{};
 };
-
-// ==========
-// Interfaces
-// ==========
-// Manually configured LoRa interfaces. Add, remove or edit entries here;
-// everything else iterates over this array. Every interface handles every
-// protocol.
-// Fields: name, CS, IRQ, RST, BUSY, freq MHz, baud, spreading factor.
-// NOTE: pin numbers and radio parameters below are placeholders.
-Interface interfaces[] = {
-  Interface({"lora0", 5, 4, 14, 13, 868.0, 9600, 7}),
-  Interface({"lora1", 15, 16, 17, 18, 915.0, 9600, 9}),
-};
-constexpr std::size_t INTERFACE_COUNT = sizeof(interfaces) / sizeof(interfaces[0]);
 
 // ========
 // Supabase
@@ -217,8 +227,17 @@ struct SupabaseClient {
 SupabaseClient supabase;
 WiFiClientSecure ssl_client;
 
+// =================
 // Application state
+// =================
+Interface interfaces[INTERFACE_COUNT];
 std::vector<User> users;
+
+void initInterfaces() {
+  for (std::size_t i = 0; i < INTERFACE_COUNT; ++i) {
+    interfaces[i].configure(INTERFACE_CONFIGS[i]);
+  }
+}
 
 void initSupabase(SupabaseClient &sb, WiFiClientSecure &client) {
   sb.url = SUPABASE_URL;
@@ -383,8 +402,9 @@ bool loadFromSupabase() {
 // Setup
 // =====
 void setup() {
-  Serial.begin(115200);
+  Serial.begin(SERIAL_BAUD);
 
+  initInterfaces();
   Serial.printf("Configured %u LoRa interface(s)\n", (unsigned)INTERFACE_COUNT);
   // TODO: initialise each radio here using interfaces[i].config() pins/params.
 
@@ -393,14 +413,14 @@ void setup() {
   Serial.print("Connecting to Wi-Fi");
   while (WiFi.status() != WL_CONNECTED) {
     Serial.print(".");
-    delay(300);
+    delay(WIFI_POLL_MS);
   }
   Serial.println();
 
   // Configure SSL client
   ssl_client.setInsecure();
-  ssl_client.setTimeout(10);  // seconds (read timeout)
-  ssl_client.setHandshakeTimeout(5);
+  ssl_client.setTimeout(SSL_READ_TIMEOUT_S);  // read timeout (seconds)
+  ssl_client.setHandshakeTimeout(SSL_HANDSHAKE_TIMEOUT_S);
 
   initSupabase(supabase, ssl_client);
 
