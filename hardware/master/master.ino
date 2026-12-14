@@ -1,7 +1,6 @@
 // =======
 // Imports
 // =======
-#include <Arduino.h>
 #include <ArduinoJson.h>  // v7.x
 #include <HTTPClient.h>
 #include <WiFi.h>
@@ -40,28 +39,28 @@ enum class Protocol {
 
 class LoraMsgBuf {
 public:
-  double freq_mhz() const noexcept {
+  double freq_mhz() const {
     return freq_mhz_;
   }
-  void set_freq_mhz(double freq_mhz) noexcept {
+  void set_freq_mhz(double freq_mhz) {
     freq_mhz_ = freq_mhz;
   }
 
-  int baud() const noexcept {
+  int baud() const {
     return baud_;
   }
-  void set_baud(int baud) noexcept {
+  void set_baud(int baud) {
     baud_ = baud;
   }
 
-  int spreading_factor() const noexcept {
+  int spreading_factor() const {
     return spreading_factor_;
   }
-  void set_spreading_factor(int spreading_factor) noexcept {
+  void set_spreading_factor(int spreading_factor) {
     spreading_factor_ = spreading_factor;
   }
 
-  const std::string &payload() const noexcept {
+  const std::string &payload() const {
     return payload_;
   }
   void set_payload(std::string payload) {
@@ -77,31 +76,32 @@ private:
 
 class Device {
 public:
-  int id() const noexcept {
+  int id() const {
     return id_;
   }
-  void set_id(int id) noexcept {
+  void set_id(int id) {
     id_ = id;
   }
 
-  int owner_id() const noexcept {
+  int owner_id() const {
     return owner_id_;
   }
-  void set_owner_id(int owner_id) noexcept {
+  void set_owner_id(int owner_id) {
     owner_id_ = owner_id;
   }
 
-  const std::string &name() const noexcept {
+  const std::string &name() const {
     return name_;
   }
   void set_name(std::string name) {
     name_ = std::move(name);
   }
 
-  Protocol protocol() const noexcept {
+  // The protocol this specific device actually speaks.
+  Protocol protocol() const {
     return protocol_;
   }
-  void set_protocol(Protocol protocol) noexcept {
+  void set_protocol(Protocol protocol) {
     protocol_ = protocol;
   }
 
@@ -112,66 +112,26 @@ private:
   Protocol protocol_{};
 };
 
-class Interface {
-public:
-  const std::vector<Device> &queue() const noexcept {
-    return queue_;
-  }
-  std::vector<Device> &queue() noexcept {
-    return queue_;
-  }
-
-  std::size_t current() const noexcept {
-    return current_;
-  }
-  void set_current(std::size_t current) noexcept {
-    current_ = current;
-  }
-
-  const LoraMsgBuf &msg_buf() const noexcept {
-    return msg_buf_;
-  }
-  LoraMsgBuf &msg_buf() noexcept {
-    return msg_buf_;
-  }
-  void set_msg_buf(LoraMsgBuf msg_buf) {
-    msg_buf_ = std::move(msg_buf);
-  }
-
-  const std::chrono::system_clock::time_point &msg_start() const noexcept {
-    return msg_start_;
-  }
-  void set_msg_start(std::chrono::system_clock::time_point msg_start) noexcept {
-    msg_start_ = msg_start;
-  }
-
-private:
-  std::vector<Device> queue_{};
-  std::size_t current_{};
-  LoraMsgBuf msg_buf_{};
-  std::chrono::system_clock::time_point msg_start_{};
-};
-
 class User {
 public:
-  int id() const noexcept {
+  int id() const {
     return id_;
   }
-  void set_id(int id) noexcept {
+  void set_id(int id) {
     id_ = id;
   }
 
-  const std::string &name() const noexcept {
+  const std::string &name() const {
     return name_;
   }
   void set_name(std::string name) {
     name_ = std::move(name);
   }
 
-  const std::vector<Device> &devices() const noexcept {
+  const std::vector<Device> &devices() const {
     return devices_;
   }
-  std::vector<Device> &devices() noexcept {
+  std::vector<Device> &devices() {
     return devices_;
   }
 
@@ -180,6 +140,68 @@ private:
   std::string name_{};
   std::vector<Device> devices_{};
 };
+
+// Static, hand-written description of one physical LoRa radio. These are
+// defined in the table below and are never fetched from the database.
+struct InterfaceConfig {
+  const char *name;
+  int pin_cs;
+  int pin_irq;
+  int pin_rst;
+  int pin_busy;
+  double freq_mhz;
+  int baud;
+  int spreading_factor;
+};
+
+class Interface {
+public:
+  explicit Interface(const InterfaceConfig &config) : config_(config) {
+    msg_buf_.set_freq_mhz(config.freq_mhz);
+    msg_buf_.set_baud(config.baud);
+    msg_buf_.set_spreading_factor(config.spreading_factor);
+  }
+
+  const InterfaceConfig &config() const {
+    return config_;
+  }
+
+  const LoraMsgBuf &msg_buf() const {
+    return msg_buf_;
+  }
+  LoraMsgBuf &msg_buf() {
+    return msg_buf_;
+  }
+  void set_msg_buf(LoraMsgBuf msg_buf) {
+    msg_buf_ = std::move(msg_buf);
+  }
+
+  const std::chrono::system_clock::time_point &msg_start() const {
+    return msg_start_;
+  }
+  void set_msg_start(std::chrono::system_clock::time_point msg_start) {
+    msg_start_ = msg_start;
+  }
+
+private:
+  InterfaceConfig config_;
+  LoraMsgBuf msg_buf_{};
+  std::chrono::system_clock::time_point msg_start_{};
+};
+
+// ==========
+// Interfaces
+// ==========
+// Manually configured LoRa interfaces. Add, remove or edit entries here;
+// everything else iterates over this array. Every interface handles every
+// protocol.
+// Fields: name, CS, IRQ, RST, BUSY, freq MHz, baud, spreading factor.
+// NOTE: pin numbers and radio parameters below are placeholders.
+Interface interfaces[] = {
+  Interface({"lora0", 5, 4, 14, 13, 868.0, 9600, 7}),
+  Interface({"lora1", 15, 16, 17, 18, 915.0, 9600, 9}),
+};
+constexpr std::size_t INTERFACE_COUNT = sizeof(interfaces) / sizeof(interfaces[0]);
 
 // ========
 // Supabase
@@ -197,7 +219,6 @@ WiFiClientSecure ssl_client;
 
 // Application state
 std::vector<User> users;
-std::vector<Interfaces> interfaces;
 
 void initSupabase(SupabaseClient &sb, WiFiClientSecure &client) {
   sb.url = SUPABASE_URL;
@@ -337,20 +358,8 @@ bool fetchDevices(SupabaseClient &sb, std::vector<User> &us,
   return true;
 }
 
-// Rebuild the interface's device queue from all users' devices.
-void rebuildQueue(Interface &in, const std::vector<User> &us) {
-  in.queue().clear();
-  for (const User &u : us) {
-    for (const Device &d : u.devices()) {
-      in.queue().push_back(d);
-    }
-  }
-  if (in.current() >= in.queue().size()) {
-    in.set_current(0);
-  }
-}
-
-bool syncFromSupabase() {
+// One-time load of users and devices from Supabase (called from setup()).
+bool loadFromSupabase() {
   std::vector<User> fresh;
   std::map<std::string, std::size_t> uuidToIndex;
 
@@ -362,7 +371,6 @@ bool syncFromSupabase() {
   }
 
   users = std::move(fresh);
-  rebuildQueue(iface, users);
 
   for (const User &u : users) {
     Serial.printf("User %d (%s): %u device(s)\n", u.id(), u.name().c_str(),
@@ -376,6 +384,9 @@ bool syncFromSupabase() {
 // =====
 void setup() {
   Serial.begin(115200);
+
+  Serial.printf("Configured %u LoRa interface(s)\n", (unsigned)INTERFACE_COUNT);
+  // TODO: initialise each radio here using interfaces[i].config() pins/params.
 
   // Connect to Wi-Fi
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
@@ -393,8 +404,9 @@ void setup() {
 
   initSupabase(supabase, ssl_client);
 
-  syncFromSupabase();
-  lastSyncMs = millis();
+  if (!loadFromSupabase()) {
+    Serial.println("Failed to load users/devices from Supabase");
+  }
 }
 
 void loop() {
