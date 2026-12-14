@@ -73,6 +73,11 @@ enum class Protocol {
   RadioLib,
 };
 
+// Message timing uses the monotonic clock (immune to Wi-Fi/NTP clock jumps)
+// and whole milliseconds, which is ample resolution for LoRa air times.
+using Clock = std::chrono::steady_clock;
+using Duration = std::chrono::milliseconds;
+
 class Device {
 public:
   int id() const {
@@ -104,11 +109,31 @@ public:
     protocol_ = protocol;
   }
 
+  // Smoothed (exponential moving average) duration of this device's messages.
+  Duration avg_msg_duration() const {
+    return avg_msg_duration_;
+  }
+  void set_avg_msg_duration(Duration d) {
+    avg_msg_duration_ = d;
+  }
+
+  // Folds a newly measured message duration into the average:
+  //   avg = (avg * 3 + sample) / 4
+  // The first sample seeds the average directly so it isn't dragged toward 0.
+  void record_msg_duration(Duration sample) {
+    if (avg_msg_duration_ == Duration::zero()) {
+      avg_msg_duration_ = sample;
+    } else {
+      avg_msg_duration_ = (avg_msg_duration_ * 3 + sample) / 4;
+    }
+  }
+
 private:
   int id_{};
   int owner_id_{};
   std::string name_{};
   Protocol protocol_{};
+  Duration avg_msg_duration_{};
 };
 
 class User {
@@ -140,77 +165,6 @@ private:
   std::vector<Device> devices_{};
 };
 
-// One LoRa radio. Its fixed radio parameters (pins, frequency, baud, spreading
-// factor) live solely in its InterfaceConfig; this class adds only the
-// mutable runtime state for the message currently in flight.
-class Interface {
-public:
-  void configure(const InterfaceConfig &config) {
-    config_ = config;
-  }
-
-  const InterfaceConfig &config() const {
-    return config_;
-  }
-
-  const std::string &payload() const {
-    return payload_;
-  }
-  void set_payload(std::string payload) {
-    payload_ = std::move(payload);
-  }
-
-  const std::chrono::system_clock::time_point &msg_start() const {
-    return msg_start_;
-  }
-  void set_msg_start(std::chrono::system_clock::time_point msg_start) {
-    msg_start_ = msg_start;
-  }
-
-private:
-  InterfaceConfig config_{};
-  std::string payload_{};
-  std::chrono::system_clock::time_point msg_start_{};
-};
-
-// ========
-// Supabase
-// ========
-struct SupabaseClient {
-  String url;
-  String apiKey;
-  String authToken;
-  String restPath;
-  WiFiClientSecure *ssl;
-};
-
-SupabaseClient supabase;
-WiFiClientSecure ssl_client;
-
-// =================
-// Application state
-// =================
-Interface interfaces[INTERFACE_COUNT];
-std::vector<User> users;
-
-void initInterfaces() {
-  for (std::size_t i = 0; i < INTERFACE_COUNT; ++i) {
-    interfaces[i].configure(INTERFACE_CONFIGS[i]);
-  }
-}
-
-void initSupabase(SupabaseClient &sb, WiFiClientSecure &client) {
-  sb.url = SUPABASE_URL;
-  sb.apiKey = SUPABASE_API_KEY;
-  sb.authToken = String(SUPABASE_AUTH_TOKEN).length() ? SUPABASE_AUTH_TOKEN
-                                                      : SUPABASE_API_KEY;
-  sb.restPath = SUPABASE_REST_PATH;
-  sb.ssl = &client;
-}
-
-// Minimal streaming CSV parser (RFC 4180: quoted fields, "" escapes, LF/CRLF).
-// The first row is the header; every later row is passed to the handler, which
-// reads values by column name via get()/get_int() while it runs.
 class CsvParser {
 public:
   using RowHandler = std::function<void(const CsvParser &)>;
@@ -304,6 +258,79 @@ private:
   bool in_quotes_ = false;
   bool quote_pending_ = false;
 };
+
+class Interface {
+public:
+  void configure(const InterfaceConfig &config) {
+    config_ = config;
+  }
+
+  const InterfaceConfig &config() const {
+    return config_;
+  }
+
+  const std::string &payload() const {
+    return payload_;
+  }
+  void set_payload(std::string payload) {
+    payload_ = std::move(payload);
+  }
+
+  Clock::time_point msg_start() const {
+    return msg_start_;
+  }
+
+  void start_message_clock() {
+    msg_start_ = Clock::now();
+  }
+
+  void finish_message_clock(Device &device) {
+    const Clock::time_point now = Clock::now();
+    device.record_msg_duration(
+      std::chrono::duration_cast<Duration>(now - msg_start_));
+    msg_start_ = now;
+  }
+
+private:
+  InterfaceConfig config_{};
+  std::string payload_{};
+  Clock::time_point msg_start_{};
+};
+
+// ========
+// Supabase
+// ========
+struct SupabaseClient {
+  String url;
+  String apiKey;
+  String authToken;
+  String restPath;
+  WiFiClientSecure *ssl;
+};
+
+SupabaseClient supabase;
+WiFiClientSecure ssl_client;
+
+// =================
+// Application state
+// =================
+Interface interfaces[INTERFACE_COUNT];
+std::vector<User> users;
+
+void initInterfaces() {
+  for (std::size_t i = 0; i < INTERFACE_COUNT; ++i) {
+    interfaces[i].configure(INTERFACE_CONFIGS[i]);
+  }
+}
+
+void initSupabase(SupabaseClient &sb, WiFiClientSecure &client) {
+  sb.url = SUPABASE_URL;
+  sb.apiKey = SUPABASE_API_KEY;
+  sb.authToken = String(SUPABASE_AUTH_TOKEN).length() ? SUPABASE_AUTH_TOKEN
+                                                      : SUPABASE_API_KEY;
+  sb.restPath = SUPABASE_REST_PATH;
+  sb.ssl = &client;
+}
 
 // Performs GET {url}{restPath}/{table}?{query} as CSV and streams the response
 // through a CsvParser, calling `onRow` once per data row.
