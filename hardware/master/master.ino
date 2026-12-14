@@ -29,7 +29,8 @@ constexpr const char *WIFI_PASSWORD = "";
 constexpr unsigned long WIFI_POLL_MS = 300;  // delay between connect checks
 
 // --- Supabase ---
-constexpr const char *SUPABASE_URL = "";  // e.g. https://xxxx.supabase.co (no trailing slash)
+constexpr const char *SUPABASE_URL =
+  "";  // e.g. https://xxxx.supabase.co (no trailing slash)
 constexpr const char *SUPABASE_API_KEY = "";
 // Optional user JWT (if your RLS policies need an authenticated user).
 // Leave empty to fall back to the API key.
@@ -40,8 +41,8 @@ constexpr const char *SUPABASE_REST_PATH = "/rest/v1";
 constexpr int SSL_READ_TIMEOUT_S = 10;
 constexpr int SSL_HANDSHAKE_TIMEOUT_S = 5;
 
-// --- LoRa interfaces (manually configured, never fetched from the database) ---
-// Every interface handles every protocol. Add, remove or edit entries in
+// --- LoRa interfaces (manually configured, never fetched from the database)
+// --- Every interface handles every protocol. Add, remove or edit entries in
 // INTERFACE_CONFIGS; everything else sizes itself from it.
 struct InterfaceConfig {
   const char *name;
@@ -57,8 +58,8 @@ struct InterfaceConfig {
 // Fields: name, CS, IRQ, RST, BUSY, freq MHz, baud, spreading factor.
 // NOTE: pin numbers and radio parameters below are placeholders.
 constexpr InterfaceConfig INTERFACE_CONFIGS[] = {
-  {"lora0", 5, 4, 14, 13, 868.0, 9600, 7},
-  {"lora1", 15, 16, 17, 18, 915.0, 9600, 9},
+  { "lora0", 5, 4, 14, 13, 868.0, 9600, 7 },
+  { "lora1", 15, 16, 17, 18, 915.0, 9600, 9 },
 };
 constexpr std::size_t INTERFACE_COUNT =
   sizeof(INTERFACE_CONFIGS) / sizeof(INTERFACE_CONFIGS[0]);
@@ -388,5 +389,4 @@ void setup() {
   }
 }
 
-void loop() {
-}
+void loop() {}
