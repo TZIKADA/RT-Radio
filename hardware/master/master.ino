@@ -72,43 +72,6 @@ enum class Protocol {
   RadioLib,
 };
 
-class LoraMsgBuf {
-public:
-  double freq_mhz() const {
-    return freq_mhz_;
-  }
-  void set_freq_mhz(double freq_mhz) {
-    freq_mhz_ = freq_mhz;
-  }
-
-  int baud() const {
-    return baud_;
-  }
-  void set_baud(int baud) {
-    baud_ = baud;
-  }
-
-  int spreading_factor() const {
-    return spreading_factor_;
-  }
-  void set_spreading_factor(int spreading_factor) {
-    spreading_factor_ = spreading_factor;
-  }
-
-  const std::string &payload() const {
-    return payload_;
-  }
-  void set_payload(std::string payload) {
-    payload_ = std::move(payload);
-  }
-
-private:
-  double freq_mhz_{};
-  int baud_{};
-  int spreading_factor_{};
-  std::string payload_{};
-};
-
 class Device {
 public:
   int id() const {
@@ -176,28 +139,24 @@ private:
   std::vector<Device> devices_{};
 };
 
+// One LoRa radio. Its fixed radio parameters (pins, frequency, baud, spreading
+// factor) live solely in its InterfaceConfig; this class adds only the
+// mutable runtime state for the message currently in flight.
 class Interface {
 public:
-  // Applies a hardware config and seeds the message buffer from it.
   void configure(const InterfaceConfig &config) {
     config_ = config;
-    msg_buf_.set_freq_mhz(config.freq_mhz);
-    msg_buf_.set_baud(config.baud);
-    msg_buf_.set_spreading_factor(config.spreading_factor);
   }
 
   const InterfaceConfig &config() const {
     return config_;
   }
 
-  const LoraMsgBuf &msg_buf() const {
-    return msg_buf_;
+  const std::string &payload() const {
+    return payload_;
   }
-  LoraMsgBuf &msg_buf() {
-    return msg_buf_;
-  }
-  void set_msg_buf(LoraMsgBuf msg_buf) {
-    msg_buf_ = std::move(msg_buf);
+  void set_payload(std::string payload) {
+    payload_ = std::move(payload);
   }
 
   const std::chrono::system_clock::time_point &msg_start() const {
@@ -209,7 +168,7 @@ public:
 
 private:
   InterfaceConfig config_{};
-  LoraMsgBuf msg_buf_{};
+  std::string payload_{};
   std::chrono::system_clock::time_point msg_start_{};
 };
 
