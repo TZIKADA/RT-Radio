@@ -6,17 +6,15 @@
 //   3. Logging              Log
 //   4. Data model           Protocol, Device, User
 //   5. LoRa interface       Interface
-//   6. CSV parsing          CsvParser
-//   7. Supabase client      SupabaseClient
-//   8. Message composition  MessageType, WakeupTarget, Message
-//   9. Utility functions    scale_duration_for_sf
-//  10. Global state
-//  11. Initialization       init_interfaces, init_supabase
-//  12. Supabase access      supabase_get_csv
-//  13. Data loading         parse_protocol, fetch_users, fetch_devices,
+//   6. Message composition  MessageType, WakeupTarget, Message
+//   7. Utility functions    scale_duration_for_sf
+//   8. Global state
+//   9. Initialization       init_interfaces
+//  10. Supabase access      supabase_get_json
+//  11. Data loading         parse_protocol, fetch_users, fetch_devices,
 //                           load_from_supabase
-//  14. Tasks                communication_task, data_control_task, start_tasks
-//  15. Arduino entry points setup, loop
+//  12. Tasks                communication_task, data_control_task, start_tasks
+//  13. Arduino entry points setup, loop
 //
 // NOTE: every class/struct is defined before the free-function sections below.
 // The Arduino preprocessor inserts auto-generated function prototypes before
@@ -25,20 +23,18 @@
 // =======
 // Imports
 // =======
+#include <ArduinoJson.h>  // ArduinoJson 7
 #include <HTTPClient.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 
 #include <algorithm>
-#include <cerrno>
-#include <cctype>
 #include <chrono>
+#include <cctype>
 #include <cstdarg>
 #include <cstddef>
 #include <cmath>
 #include <cstdio>
-#include <cstdlib>
-#include <functional>
 #include <map>
 #include <string>
 #include <utility>
@@ -65,15 +61,14 @@ constexpr const char *WIFI_PASSWORD = "";
 constexpr unsigned long WIFI_POLL_MS = 300;
 
 // --- Supabase ---
-constexpr const char *SUPABASE_URL = "";  // e.g. https://xxxx.supabase.co (no trailing slash)
-constexpr const char *SUPABASE_API_KEY = "";
-// Optional user JWT (if your RLS policies need an authenticated user).
-// Leave empty to fall back to the API key.
+constexpr const char *SUPABASE_URL = "";      // e.g. https://xxxx.supabase.co (no trailing slash)
+constexpr const char *SUPABASE_API_KEY = "";  // publishable key (or legacy anon key)
+// Optional user JWT, used when requests should run as an authenticated user.
+// Leave empty to use the API key's anonymous access role.
 constexpr const char *SUPABASE_AUTH_TOKEN = "";
-constexpr const char *SUPABASE_REST_PATH = "/rest/v1";
 
-// --- TLS client ---
-constexpr int SSL_READ_TIMEOUT_S = 10;
+// --- TLS / HTTP ---
+constexpr unsigned long HTTP_TIMEOUT_MS = 10000;
 constexpr int SSL_HANDSHAKE_TIMEOUT_S = 5;
 
 // --- LoRa interfaces (manually configured, never fetched from the database) ---
@@ -323,118 +318,6 @@ private:
   std::string payload_{};
 };
 
-// ===========
-// CSV parsing
-// ===========
-// Minimal streaming CSV parser (RFC 4180: quoted fields, "" escapes, LF/CRLF).
-// The first row is the header; every later row is passed to the handler, which
-// reads values by column name via get()/get_int() while it runs.
-class CsvParser {
-public:
-  using RowHandler = std::function<void(const CsvParser &)>;
-
-  explicit CsvParser(RowHandler on_row)
-    : on_row_(std::move(on_row)) {}
-
-  void feed(char c) {
-    if (in_quotes_) {
-      if (quote_pending_) {
-        quote_pending_ = false;
-        if (c == '"') {  // escaped quote ("")
-          field_ += '"';
-          return;
-        }
-        in_quotes_ = false;  // that quote closed the field; handle c below
-      } else {
-        if (c == '"') {
-          quote_pending_ = true;
-        } else {
-          field_ += c;
-        }
-        return;
-      }
-    }
-
-    switch (c) {
-      case '"':
-        if (field_.empty()) {
-          in_quotes_ = true;
-        } else {
-          field_ += c;
-        }
-        break;
-      case ',':
-        end_field();
-        break;
-      case '\r':
-        break;
-      case '\n':
-        if (!fields_.empty() || !field_.empty()) {  // skip blank lines
-          end_row();
-        }
-        break;
-      default:
-        field_ += c;
-    }
-  }
-
-  // Call once after the last byte to flush a final row with no trailing newline.
-  void finish() {
-    if (!fields_.empty() || !field_.empty()) {
-      end_row();
-    }
-  }
-
-  // Value of the named column in the current row ("" if missing). Only valid
-  // inside the row handler.
-  std::string get(const char *column) const {
-    for (std::size_t i = 0; i < header_.size() && i < fields_.size(); ++i) {
-      if (header_[i] == column) {
-        return fields_[i];
-      }
-    }
-    return "";
-  }
-  int get_int(const char *column) const {
-    return std::atoi(get(column).c_str());
-  }
-
-private:
-  void end_field() {
-    fields_.push_back(std::move(field_));
-    field_.clear();
-  }
-  void end_row() {
-    end_field();
-    if (!have_header_) {
-      header_ = std::move(fields_);
-      have_header_ = true;
-    } else if (on_row_) {
-      on_row_(*this);
-    }
-    fields_.clear();
-  }
-
-  RowHandler on_row_;
-  std::vector<std::string> header_{};
-  std::vector<std::string> fields_{};
-  std::string field_{};
-  bool have_header_ = false;
-  bool in_quotes_ = false;
-  bool quote_pending_ = false;
-};
-
-// ===============
-// Supabase client
-// ===============
-struct SupabaseClient {
-  String url;
-  String api_key;
-  String auth_token;
-  String rest_path;
-  WiFiClientSecure *ssl;
-};
-
 // ========
 // Messages
 // ========
@@ -567,7 +450,6 @@ std::chrono::milliseconds scale_duration_for_sf(
 // ============
 // Global state
 // ============
-SupabaseClient supabase;
 WiFiClientSecure ssl_client;
 Interface interfaces[INTERFACE_COUNT];
 std::vector<User> users;
@@ -581,69 +463,51 @@ void init_interfaces() {
   }
 }
 
-void init_supabase(SupabaseClient &sb, WiFiClientSecure &client) {
-  sb.url = SUPABASE_URL;
-  sb.api_key = SUPABASE_API_KEY;
-  sb.auth_token = String(SUPABASE_AUTH_TOKEN).length() ? SUPABASE_AUTH_TOKEN
-                                                       : SUPABASE_API_KEY;
-  sb.rest_path = SUPABASE_REST_PATH;
-  sb.ssl = &client;
-}
-
 // ===============
 // Supabase access
 // ===============
-// Performs GET {url}{rest_path}/{table}?{query} as CSV and streams the response
-// through a CsvParser, calling `on_row` once per data row.
-bool supabase_get_csv(SupabaseClient &sb, const String &table,
-                      const String &query, const CsvParser::RowHandler &on_row) {
-  String endpoint = sb.url + sb.rest_path + "/" + table;
-  if (query.length()) {
-    endpoint += "?" + query;
-  }
+// Supabase exposes the tables through its REST API. Each request returns a
+// JSON array containing only the columns selected by the query.
+bool supabase_get_json(const char *table, const String &query,
+                       JsonDocument &response) {
+  const String endpoint =
+    String(SUPABASE_URL) + "/rest/v1/" + table + "?" + query;
 
   HTTPClient http;
-  http.useHTTP10(true);  // avoids chunked encoding so the body streams raw
-  if (!http.begin(*sb.ssl, endpoint)) {
-    Log::error("HTTP begin failed: %s", endpoint.c_str());
+  http.useHTTP10(true);  // allows ArduinoJson to read the response stream directly
+  http.setTimeout(HTTP_TIMEOUT_MS);
+  if (!http.begin(ssl_client, endpoint)) {
+    Log::error("Supabase: could not open %s", endpoint.c_str());
     return false;
   }
-  http.addHeader("apikey", sb.api_key);
-  http.addHeader("Authorization", "Bearer " + sb.auth_token);
-  http.addHeader("Accept", "text/csv");
 
-  int code = http.GET();
-  if (code != HTTP_CODE_OK) {
-    Log::error("GET %s failed: %d", table.c_str(), code);
-    Log::error("Response body: %s", http.getString().c_str());
+  http.addHeader("apikey", SUPABASE_API_KEY);
+  if (SUPABASE_AUTH_TOKEN[0] != '\0') {
+    http.addHeader("Authorization", String("Bearer ") + SUPABASE_AUTH_TOKEN);
+  }
+  http.addHeader("Accept", "application/json");
+
+  const int status = http.GET();
+  if (status != HTTP_CODE_OK) {
+    const String error_body = http.getString();
+    Log::error("Supabase GET %s failed (%d): %s",
+               table, status, error_body.c_str());
     http.end();
     return false;
   }
 
-  CsvParser parser(on_row);
-  WiFiClient &stream = http.getStream();
-  const unsigned long idle_limit_ms = SSL_READ_TIMEOUT_S * 1000UL;
-  unsigned long last_data_ms = millis();
-  unsigned char buf[256];
-
-  while (http.connected() || stream.available()) {
-    int n = stream.read(buf, sizeof(buf));
-    if (n <= 0) {
-      if (millis() - last_data_ms > idle_limit_ms) {
-        Log::error("GET %s timed out", table.c_str());
-        http.end();
-        return false;
-      }
-      delay(1);
-      continue;
-    }
-    last_data_ms = millis();
-    for (int k = 0; k < n; ++k) {
-      parser.feed(static_cast<char>(buf[k]));
-    }
-  }
-  parser.finish();
+  const DeserializationError error =
+    deserializeJson(response, http.getStream());
   http.end();
+  if (error) {
+    Log::error("Supabase returned invalid JSON for %s: %s",
+               table, error.c_str());
+    return false;
+  }
+  if (!response.is<JsonArray>()) {
+    Log::error("Supabase response for %s was not a JSON array", table);
+    return false;
+  }
   return true;
 }
 
@@ -671,101 +535,110 @@ static bool parse_protocol(const char *raw, Protocol &out) {
   return true;
 }
 
-static bool parse_database_id(const std::string &raw, long long &id) {
-  if (raw.empty()) {
-    return false;
-  }
-  const std::size_t first_digit = raw[0] == '-' ? 1 : 0;
-  if (first_digit == raw.size()) {
-    return false;
-  }
-  for (std::size_t i = first_digit; i < raw.size(); ++i) {
-    if (!std::isdigit(static_cast<unsigned char>(raw[i]))) {
-      return false;
-    }
-  }
-  errno = 0;
-  char *end = nullptr;
-  const long long parsed = std::strtoll(raw.c_str(), &end, 10);
-  if (errno == ERANGE || end == raw.c_str() || *end != '\0' || parsed == 0) {
-    return false;
-  }
-  id = parsed;
-  return true;
-}
-
-// UUID is used only to associate each device with its owner. The index is a
-// local lookup shortcut; IDs remain the identities used by messages.
-bool fetch_users(SupabaseClient &sb, std::vector<User> &out,
+// UUID links the public users/devices rows through auth.users.id. API IDs
+// remain the identities stored in User and Device; vector indices are local.
+bool fetch_users(std::vector<User> &out,
                  std::map<std::string, std::size_t> &uuid_to_index) {
   out.clear();
   uuid_to_index.clear();
 
-  bool ok = supabase_get_csv(
-    sb, "users", "select=id,uuid,name&active=eq.true&order=id",
-    [&](const CsvParser &row) {
-      User u;
-      long long user_id = 0;
-      if (!parse_database_id(row.get("id"), user_id)) {
-        Log::warn("Skipping user with invalid id");
-        return;
-      }
-      u.set_id(user_id);
-      u.set_name(row.get("name"));
-      const std::string uuid = row.get("uuid");
-      if (uuid.empty()) {
-        Log::warn("Skipping user %lld with missing uuid",
-                  u.id());
-        return;
-      }
-      uuid_to_index[uuid] = out.size();
-      out.push_back(std::move(u));
-    });
-  if (!ok) {
+  JsonDocument response;
+  if (!supabase_get_json(
+        "users", "select=id,uuid,name&active=eq.true&order=id", response)) {
     return false;
   }
-  Log::info("Fetched %u users", (unsigned)out.size());
+
+  for (JsonObject row : response.as<JsonArray>()) {
+    if (!row["id"].is<long long>()) {
+      Log::warn("Skipping user with invalid id");
+      continue;
+    }
+
+    const long long user_id = row["id"].as<long long>();
+    if (user_id == 0) {
+      Log::warn("Skipping user with invalid id");
+      continue;
+    }
+
+    const char *uuid = row["uuid"] | "";
+    if (uuid[0] == '\0') {
+      Log::warn("Skipping user %lld with missing uuid", user_id);
+      continue;
+    }
+
+    User user;
+    user.set_id(user_id);
+    user.set_name(row["name"] | "");
+    uuid_to_index[uuid] = out.size();
+    out.push_back(std::move(user));
+  }
+
+  Log::info("Fetched %u active users", (unsigned)out.size());
   return true;
 }
 
-bool fetch_devices(SupabaseClient &sb, std::vector<User> &us,
+bool fetch_devices(std::vector<User> &loaded_users,
                    const std::map<std::string, std::size_t> &uuid_to_index) {
-  std::size_t count = 0;
+  if (uuid_to_index.empty()) {
+    Log::info("No active users; skipping device fetch");
+    return true;
+  }
 
-  bool ok = supabase_get_csv(
-    sb, "devices", "select=id,owner_id,protocol,name&order=id",
-    [&](const CsvParser &row) {
-      auto it = uuid_to_index.find(row.get("owner_id"));
-      if (it == uuid_to_index.end()) {
-        return;  // owner inactive or unknown
-      }
-      User &owner = us[it->second];
+  // Fetch only devices owned by the active users returned above. UUID values
+  // come from the database and contain only hexadecimal digits and hyphens.
+  String query = "select=id,owner_id,protocol,name&owner_id=in.(";
+  bool first = true;
+  for (const auto &entry : uuid_to_index) {
+    if (!first) {
+      query += ",";
+    }
+    query += entry.first.c_str();
+    first = false;
+  }
+  query += ")&order=id";
 
-      long long device_id = 0;
-      if (!parse_database_id(row.get("id"), device_id)) {
-        Log::warn("Skipping device '%s' with invalid id", row.get("name").c_str());
-        return;
-      }
-
-      Protocol proto;
-      if (!parse_protocol(row.get("protocol").c_str(), proto)) {
-        Log::warn("Skipping device '%s' of user %lld: unknown protocol",
-                  row.get("name").c_str(),
-                  owner.id());
-        return;
-      }
-
-      Device d;
-      d.set_id(device_id);
-      d.set_name(row.get("name"));
-      d.set_protocol(proto);
-      owner.devices().push_back(std::move(d));
-      ++count;
-    });
-  if (!ok) {
+  JsonDocument response;
+  if (!supabase_get_json("devices", query, response)) {
     return false;
   }
-  Log::info("Fetched %u devices", (unsigned)count);
+
+  std::size_t count = 0;
+  for (JsonObject row : response.as<JsonArray>()) {
+    const char *owner_uuid = row["owner_id"] | "";
+    const auto owner_it = uuid_to_index.find(owner_uuid);
+    if (owner_it == uuid_to_index.end() || owner_it->second >= loaded_users.size()) {
+      continue;
+    }
+    User &owner = loaded_users[owner_it->second];
+
+    if (!row["id"].is<long long>()) {
+      Log::warn("Skipping device with invalid id");
+      continue;
+    }
+    const long long device_id = row["id"].as<long long>();
+    if (device_id == 0) {
+      Log::warn("Skipping device with invalid id");
+      continue;
+    }
+
+    Protocol protocol;
+    const char *protocol_name = row["protocol"] | "";
+    if (!parse_protocol(protocol_name, protocol)) {
+      const char *device_name = row["name"] | "";
+      Log::warn("Skipping device '%s' of user %lld: unknown protocol",
+                device_name, owner.id());
+      continue;
+    }
+
+    Device device;
+    device.set_id(device_id);
+    device.set_name(row["name"] | "");
+    device.set_protocol(protocol);
+    owner.devices().push_back(std::move(device));
+    ++count;
+  }
+
+  Log::info("Fetched %u devices for active users", (unsigned)count);
   return true;
 }
 
@@ -773,10 +646,10 @@ bool load_from_supabase() {
   std::vector<User> fresh;
   std::map<std::string, std::size_t> uuid_to_index;
 
-  if (!fetch_users(supabase, fresh, uuid_to_index)) {
+  if (!fetch_users(fresh, uuid_to_index)) {
     return false;
   }
-  if (!fetch_devices(supabase, fresh, uuid_to_index)) {
+  if (!fetch_devices(fresh, uuid_to_index)) {
     return false;
   }
 
@@ -842,10 +715,8 @@ void setup() {
   Log::info("Wi-Fi connected");
 
   ssl_client.setInsecure();
-  ssl_client.setTimeout(SSL_READ_TIMEOUT_S);
+  ssl_client.setTimeout(HTTP_TIMEOUT_MS);
   ssl_client.setHandshakeTimeout(SSL_HANDSHAKE_TIMEOUT_S);
-
-  init_supabase(supabase, ssl_client);
 
   if (!load_from_supabase()) {
     Log::error("Failed to load users/devices from Supabase");
