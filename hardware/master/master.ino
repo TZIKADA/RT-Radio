@@ -64,6 +64,9 @@ constexpr InterfaceConfig INTERFACE_CONFIGS[] = {
 constexpr std::size_t INTERFACE_COUNT =
   sizeof(INTERFACE_CONFIGS) / sizeof(INTERFACE_CONFIGS[0]);
 
+// A message in flight longer than this is reported as timed out.
+constexpr std::chrono::milliseconds MSG_TIMEOUT{ 5000 };
+
 // ====
 // Data
 // ====
@@ -262,6 +265,19 @@ public:
     device.record_msg_duration(
       std::chrono::duration_cast<std::chrono::milliseconds>(now - msg_start_));
     msg_start_ = now;
+  }
+
+  // Returns true (and prints a warning) if the current message has been in
+  // flight longer than MSG_TIMEOUT. Stateless: prints on every call while over.
+  bool msg_timed_out() const {
+    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::steady_clock::now() - msg_start_);
+    if (elapsed <= MSG_TIMEOUT) {
+      return false;
+    }
+    Serial.printf("%s: message timed out (%ld ms elapsed, limit %ld ms)\n",
+                  config_.name, (long)elapsed.count(), (long)MSG_TIMEOUT.count());
+    return true;
   }
 
 private:
