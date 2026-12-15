@@ -243,6 +243,14 @@ public:
     payload_ = std::move(payload);
   }
 
+  // Indices into the global `users` vector; assigned at runtime, not config.
+  const std::vector<std::size_t> &assigned_users() const {
+    return assigned_users_;
+  }
+  std::vector<std::size_t> &assigned_users() {
+    return assigned_users_;
+  }
+
   std::chrono::steady_clock::time_point msg_start() const {
     return msg_start_;
   }
@@ -274,6 +282,7 @@ public:
 private:
   InterfaceConfig config_{};
   std::string payload_{};
+  std::vector<std::size_t> assigned_users_{};
   std::chrono::steady_clock::time_point msg_start_{};
 };
 
