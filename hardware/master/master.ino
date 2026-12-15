@@ -1,3 +1,24 @@
+// ==========
+// File layout
+// ==========
+//   1. Imports
+//   2. Configuration        all tunable constants
+//   3. Logging              Log
+//   4. Data model           Protocol, Device, User
+//   5. LoRa interface       Interface
+//   6. CSV parsing          CsvParser
+//   7. Supabase client      SupabaseClient
+//   8. Global state
+//   9. Initialization       initInterfaces, initSupabase
+//  10. Supabase access      supabaseGetCsv
+//  11. Data loading         parseProtocol, fetchUsers, fetchDevices,
+//                           loadFromSupabase
+//  12. Arduino entry points setup, loop
+//
+// NOTE: every class/struct must be defined above the first free function (9).
+// The Arduino preprocessor inserts auto-generated function prototypes before
+// the first function, so a type defined after it can't be used in a signature.
+
 // =======
 // Imports
 // =======
@@ -119,17 +140,17 @@ private:
   }
 };
 
-// ====
-// Data
-// ====
+// ==========
+// Data model
+// ==========
+// Users and devices are loaded from the database. Both are identified in
+// memory by their index (a device by its position in its owner's list).
 enum class Protocol {
   Mistry,
   RadioHead,
   RadioLib,
 };
 
-// Message timing uses the monotonic clock (immune to Wi-Fi/NTP clock jumps)
-// and whole milliseconds, which is ample resolution for LoRa air times.
 class Device {
 public:
   const std::string &name() const {
@@ -193,6 +214,73 @@ private:
   std::vector<Device> devices_{};
 };
 
+// ==============
+// LoRa interface
+// ==============
+// One physical radio: its fixed hardware config plus the runtime state of the
+// message currently in flight. Message timing uses the monotonic clock (immune
+// to Wi-Fi/NTP clock jumps) and whole milliseconds, which is ample resolution
+// for LoRa air times.
+class Interface {
+public:
+  // --- Config ---
+  void configure(const InterfaceConfig &config) {
+    config_ = config;
+  }
+
+  const InterfaceConfig &config() const {
+    return config_;
+  }
+
+  // --- Message payload ---
+  const std::string &payload() const {
+    return payload_;
+  }
+  void set_payload(std::string payload) {
+    payload_ = std::move(payload);
+  }
+
+  // --- Message timing ---
+  std::chrono::steady_clock::time_point msg_start() const {
+    return msg_start_;
+  }
+
+  void start_message_clock() {
+    msg_start_ = std::chrono::steady_clock::now();
+  }
+
+  void finish_message_clock(Device &device) {
+    const auto now = std::chrono::steady_clock::now();
+    device.record_msg_duration(
+      std::chrono::duration_cast<std::chrono::milliseconds>(now - msg_start_));
+    msg_start_ = now;
+  }
+
+  // Returns true (and logs a warning) if the current message has been in
+  // flight longer than MSG_TIMEOUT. Stateless: logs on every call while over.
+  bool msg_timed_out() const {
+    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::steady_clock::now() - msg_start_);
+    if (elapsed <= MSG_TIMEOUT) {
+      return false;
+    }
+    Log::warn("%s: message timed out (%ld ms elapsed, limit %ld ms)",
+              config_.name, (long)elapsed.count(), (long)MSG_TIMEOUT.count());
+    return true;
+  }
+
+private:
+  InterfaceConfig config_{};
+  std::string payload_{};
+  std::chrono::steady_clock::time_point msg_start_{};
+};
+
+// ===========
+// CSV parsing
+// ===========
+// Minimal streaming CSV parser (RFC 4180: quoted fields, "" escapes, LF/CRLF).
+// The first row is the header; every later row is passed to the handler, which
+// reads values by column name via get()/get_int() while it runs.
 class CsvParser {
 public:
   using RowHandler = std::function<void(const CsvParser &)>;
@@ -200,6 +288,7 @@ public:
   explicit CsvParser(RowHandler onRow)
     : on_row_(std::move(onRow)) {}
 
+  // --- Input ---
   void feed(char c) {
     if (in_quotes_) {
       if (quote_pending_) {
@@ -249,6 +338,7 @@ public:
     }
   }
 
+  // --- Row access (valid inside the row handler) ---
   // Value of the named column in the current row ("" if missing).
   std::string get(const char *column) const {
     for (std::size_t i = 0; i < header_.size() && i < fields_.size(); ++i) {
@@ -287,60 +377,9 @@ private:
   bool quote_pending_ = false;
 };
 
-class Interface {
-public:
-  void configure(const InterfaceConfig &config) {
-    config_ = config;
-  }
-
-  const InterfaceConfig &config() const {
-    return config_;
-  }
-
-  const std::string &payload() const {
-    return payload_;
-  }
-  void set_payload(std::string payload) {
-    payload_ = std::move(payload);
-  }
-
-  std::chrono::steady_clock::time_point msg_start() const {
-    return msg_start_;
-  }
-
-  void start_message_clock() {
-    msg_start_ = std::chrono::steady_clock::now();
-  }
-
-  void finish_message_clock(Device &device) {
-    const auto now = std::chrono::steady_clock::now();
-    device.record_msg_duration(
-      std::chrono::duration_cast<std::chrono::milliseconds>(now - msg_start_));
-    msg_start_ = now;
-  }
-
-  // Returns true (and logs a warning) if the current message has been in
-  // flight longer than MSG_TIMEOUT. Stateless: logs on every call while over.
-  bool msg_timed_out() const {
-    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
-      std::chrono::steady_clock::now() - msg_start_);
-    if (elapsed <= MSG_TIMEOUT) {
-      return false;
-    }
-    Log::warn("%s: message timed out (%ld ms elapsed, limit %ld ms)",
-              config_.name, (long)elapsed.count(), (long)MSG_TIMEOUT.count());
-    return true;
-  }
-
-private:
-  InterfaceConfig config_{};
-  std::string payload_{};
-  std::chrono::steady_clock::time_point msg_start_{};
-};
-
-// ========
-// Supabase
-// ========
+// ===============
+// Supabase client
+// ===============
 struct SupabaseClient {
   String url;
   String apiKey;
@@ -349,15 +388,17 @@ struct SupabaseClient {
   WiFiClientSecure *ssl;
 };
 
+// ============
+// Global state
+// ============
 SupabaseClient supabase;
 WiFiClientSecure ssl_client;
-
-// =================
-// Application state
-// =================
 Interface interfaces[INTERFACE_COUNT];
 std::vector<User> users;
 
+// ==============
+// Initialization
+// ==============
 void initInterfaces() {
   for (std::size_t i = 0; i < INTERFACE_COUNT; ++i) {
     interfaces[i].configure(INTERFACE_CONFIGS[i]);
@@ -373,6 +414,9 @@ void initSupabase(SupabaseClient &sb, WiFiClientSecure &client) {
   sb.ssl = &client;
 }
 
+// ===============
+// Supabase access
+// ===============
 // Performs GET {url}{restPath}/{table}?{query} as CSV and streams the response
 // through a CsvParser, calling `onRow` once per data row.
 bool supabaseGetCsv(SupabaseClient &sb, const String &table,
@@ -427,6 +471,9 @@ bool supabaseGetCsv(SupabaseClient &sb, const String &table,
   return true;
 }
 
+// ============
+// Data loading
+// ============
 static bool parseProtocol(const char *raw, Protocol &out) {
   if (!raw) {
     return false;
@@ -526,9 +573,9 @@ bool loadFromSupabase() {
   return true;
 }
 
-// =====
-// Setup
-// =====
+// ====================
+// Arduino entry points
+// ====================
 void setup() {
   Serial.begin(SERIAL_BAUD);
 
