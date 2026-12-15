@@ -77,20 +77,6 @@ enum class Protocol {
 // and whole milliseconds, which is ample resolution for LoRa air times.
 class Device {
 public:
-  int id() const {
-    return id_;
-  }
-  void set_id(int id) {
-    id_ = id;
-  }
-
-  int owner_id() const {
-    return owner_id_;
-  }
-  void set_owner_id(int owner_id) {
-    owner_id_ = owner_id;
-  }
-
   const std::string &name() const {
     return name_;
   }
@@ -126,8 +112,6 @@ public:
   }
 
 private:
-  int id_{};
-  int owner_id_{};
   std::string name_{};
   Protocol protocol_{};
   std::chrono::milliseconds avg_msg_duration_{};
@@ -135,13 +119,6 @@ private:
 
 class User {
 public:
-  int id() const {
-    return id_;
-  }
-  void set_id(int id) {
-    id_ = id;
-  }
-
   const std::string &name() const {
     return name_;
   }
@@ -157,7 +134,6 @@ public:
   }
 
 private:
-  int id_{};
   std::string name_{};
   std::vector<Device> devices_{};
 };
@@ -404,18 +380,18 @@ static bool parseProtocol(const char *raw, Protocol &out) {
   return true;
 }
 
-// Fetch active users. `uuidToIndex` maps auth uuid -> index into `out`, which
-// is needed because devices.owner_id is a uuid but our Device uses the int id.
+// Fetch active users, ordered by database id; a user is identified in memory by
+// its index in `out`. `uuidToIndex` maps auth uuid -> that index, which is
+// needed to join devices.owner_id (a uuid) back to its user.
 bool fetchUsers(SupabaseClient &sb, std::vector<User> &out,
                 std::map<std::string, std::size_t> &uuidToIndex) {
   out.clear();
   uuidToIndex.clear();
 
   bool ok = supabaseGetCsv(
-    sb, "users", "select=id,uuid,name&active=eq.true&order=id",
+    sb, "users", "select=uuid,name&active=eq.true&order=id",
     [&](const CsvParser &row) {
       User u;
-      u.set_id(row.get_int("id"));
       u.set_name(row.get("name"));
       uuidToIndex[row.get("uuid")] = out.size();
       out.push_back(std::move(u));
@@ -427,13 +403,13 @@ bool fetchUsers(SupabaseClient &sb, std::vector<User> &out,
   return true;
 }
 
-// Fetch devices and attach each one to its owner.
+// Fetch devices and attach each one to its owner's device list.
 bool fetchDevices(SupabaseClient &sb, std::vector<User> &us,
                   const std::map<std::string, std::size_t> &uuidToIndex) {
   std::size_t count = 0;
 
   bool ok = supabaseGetCsv(
-    sb, "devices", "select=id,owner_id,protocol,name&order=id",
+    sb, "devices", "select=owner_id,protocol,name&order=id",
     [&](const CsvParser &row) {
       auto it = uuidToIndex.find(row.get("owner_id"));
       if (it == uuidToIndex.end()) {
@@ -443,14 +419,12 @@ bool fetchDevices(SupabaseClient &sb, std::vector<User> &us,
 
       Protocol proto;
       if (!parseProtocol(row.get("protocol").c_str(), proto)) {
-        Serial.printf("Skipping device %d: unknown protocol\n",
-                      row.get_int("id"));
+        Serial.printf("Skipping device '%s' of user %u: unknown protocol\n",
+                      row.get("name").c_str(), (unsigned)it->second);
         return;
       }
 
       Device d;
-      d.set_id(row.get_int("id"));
-      d.set_owner_id(owner.id());  // int id, not the uuid
       d.set_name(row.get("name"));
       d.set_protocol(proto);
       owner.devices().push_back(std::move(d));
@@ -477,9 +451,9 @@ bool loadFromSupabase() {
 
   users = std::move(fresh);
 
-  for (const User &u : users) {
-    Serial.printf("User %d (%s): %u device(s)\n", u.id(), u.name().c_str(),
-                  (unsigned)u.devices().size());
+  for (std::size_t i = 0; i < users.size(); ++i) {
+    Serial.printf("User %u (%s): %u device(s)\n", (unsigned)i,
+                  users[i].name().c_str(), (unsigned)users[i].devices().size());
   }
   return true;
 }
