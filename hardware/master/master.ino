@@ -8,13 +8,14 @@
 //   5. LoRa interface       Interface
 //   6. CSV parsing          CsvParser
 //   7. Supabase client      SupabaseClient
-//   8. Global state
-//   9. Initialization       initInterfaces, initSupabase
-//  10. Supabase access      supabaseGetCsv
-//  11. Data loading         parseProtocol, fetchUsers, fetchDevices,
+//   8. Message composition  MessageType, WakeupScope, Message
+//   9. Global state
+//  10. Initialization       initInterfaces, initSupabase
+//  11. Supabase access      supabaseGetCsv
+//  12. Data loading         parseProtocol, fetchUsers, fetchDevices,
 //                           loadFromSupabase
-//  12. Tasks                communicationTask, dataControlTask, startTasks
-//  13. Arduino entry points setup, loop
+//  13. Tasks                communicationTask, dataControlTask, startTasks
+//  14. Arduino entry points setup, loop
 //
 // NOTE: every class/struct must be defined above the first free function (9).
 // The Arduino preprocessor inserts auto-generated function prototypes before
@@ -416,6 +417,116 @@ struct SupabaseClient {
   String authToken;
   String restPath;
   WiFiClientSecure *ssl;
+};
+
+// ===================
+// Messages
+// ========
+enum class MessageType : std::uint8_t {
+  News = 0x01,
+  Wakeup = 0x02,
+};
+
+enum class WakeupScope : std::uint8_t {
+  User = 0x01,
+  Devices = 0x02,
+};
+
+class Message {
+public:
+  // News layout:
+  //   [type][frequency Hz: u32][monitor device ID: u64][device IDs: u64...]
+  // The monitor is always the stable first participant. The final listed
+  // device returns to the monitor; the monitor is not repeated in the list.
+  // The same bytes can be sent on either the global or local News channel.
+  bool compose_news(
+    std::uint32_t frequency_hz, std::uint64_t monitor_device_id,
+    const std::vector<std::uint64_t> &ordered_device_ids) {
+    bytes_.clear();
+    if (frequency_hz == 0 || monitor_device_id == 0 || !valid_device_ids(ordered_device_ids, monitor_device_id)) {
+      return false;
+    }
+
+    bytes_.reserve(1 + sizeof(std::uint32_t) + sizeof(std::uint64_t) * (1 + ordered_device_ids.size()));
+    bytes_.push_back(static_cast<std::uint8_t>(MessageType::News));
+    append_u32_be(bytes_, frequency_hz);
+    append_u64_be(bytes_, monitor_device_id);
+    for (std::uint64_t device_id : ordered_device_ids) {
+      append_u64_be(bytes_, device_id);
+    }
+    return true;
+  }
+
+  // User-wide Wakeup layout:
+  //   [type][scope = User][user ID: u64]
+  bool compose_user_wakeup(std::uint64_t user_id) {
+    bytes_.clear();
+    if (user_id == 0) {
+      return false;
+    }
+
+    bytes_.reserve(2 + sizeof(std::uint64_t));
+    bytes_.push_back(static_cast<std::uint8_t>(MessageType::Wakeup));
+    bytes_.push_back(static_cast<std::uint8_t>(WakeupScope::User));
+    append_u64_be(bytes_, user_id);
+    return true;
+  }
+
+  // Device-targeted Wakeup layout:
+  //   [type][scope = Devices][device IDs: u64...]
+  // The payload length determines the number of IDs; no count field is needed.
+  bool compose_device_wakeup(
+    const std::vector<std::uint64_t> &device_ids) {
+    bytes_.clear();
+    if (device_ids.empty() || !valid_device_ids(device_ids, 0)) {
+      return false;
+    }
+
+    bytes_.reserve(2 + sizeof(std::uint64_t) * device_ids.size());
+    bytes_.push_back(static_cast<std::uint8_t>(MessageType::Wakeup));
+    bytes_.push_back(static_cast<std::uint8_t>(WakeupScope::Devices));
+    for (std::uint64_t device_id : device_ids) {
+      append_u64_be(bytes_, device_id);
+    }
+    return true;
+  }
+
+  const std::vector<std::uint8_t> &data() const {
+    return bytes_;
+  }
+
+  void clear() {
+    bytes_.clear();
+  }
+
+private:
+  static void append_u32_be(std::vector<std::uint8_t> &out,
+                            std::uint32_t value) {
+    for (int shift = 24; shift >= 0; shift -= 8) {
+      out.push_back(static_cast<std::uint8_t>(value >> shift));
+    }
+  }
+
+  static void append_u64_be(std::vector<std::uint8_t> &out,
+                            std::uint64_t value) {
+    for (int shift = 56; shift >= 0; shift -= 8) {
+      out.push_back(static_cast<std::uint8_t>(value >> shift));
+    }
+  }
+
+  static bool valid_device_ids(
+    const std::vector<std::uint64_t> &device_ids,
+    std::uint64_t excluded_id) {
+    for (std::size_t i = 0; i < device_ids.size(); ++i) {
+      const std::uint64_t id = device_ids[i];
+      if (id == 0 || id == excluded_id || std::find(device_ids.begin(), device_ids.begin() + i, id) != device_ids.begin() + i) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  std::vector<std::uint8_t> bytes_{};
 };
 
 std::chrono::milliseconds scale_duration_to_sf(
