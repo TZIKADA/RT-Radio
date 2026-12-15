@@ -58,7 +58,7 @@ struct InterfaceConfig {
 // Fields: name, CS, IRQ, RST, BUSY, freq MHz, baud, spreading factor.
 // NOTE: pin numbers and radio parameters below are placeholders.
 constexpr InterfaceConfig INTERFACE_CONFIGS[] = {
-  { "lora0", 5, 4, 14, 13, 868.0, 9600, 7 },
+  { "lora0", 5, 4, 14, 13, 915.0, 9600, 7 },
   { "lora1", 15, 16, 17, 18, 915.0, 9600, 9 },
 };
 constexpr std::size_t INTERFACE_COUNT =
