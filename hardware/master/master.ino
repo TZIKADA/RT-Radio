@@ -435,7 +435,7 @@ struct SupabaseClient {
   WiFiClientSecure *ssl;
 };
 
-// ===================
+// ========
 // Messages
 // ========
 enum class MessageType : unsigned char {
