@@ -42,8 +42,6 @@
 // =============
 // Configuration
 // =============
-// All tunable settings live in this section.
-
 // --- Serial ---
 constexpr unsigned long SERIAL_BAUD = 115200;
 
@@ -53,13 +51,13 @@ enum class LogLevel {
   Warn,
   Error,
 };
-constexpr LogLevel LOG_LEVEL = LogLevel::Info;  // messages below this are dropped
-constexpr std::size_t LOG_BUFFER_SIZE = 256;    // longer messages are truncated
+constexpr LogLevel LOG_LEVEL = LogLevel::Info;
+constexpr std::size_t LOG_BUFFER_SIZE = 256;  // longer messages are truncated
 
 // --- Wi-Fi ---
 constexpr const char *WIFI_SSID = "";
 constexpr const char *WIFI_PASSWORD = "";
-constexpr unsigned long WIFI_POLL_MS = 300;  // delay between connect checks
+constexpr unsigned long WIFI_POLL_MS = 300;
 
 // --- Supabase ---
 constexpr const char *SUPABASE_URL = "";  // e.g. https://xxxx.supabase.co (no trailing slash)
@@ -96,15 +94,12 @@ constexpr InterfaceConfig INTERFACE_CONFIGS[] = {
 constexpr std::size_t INTERFACE_COUNT =
   sizeof(INTERFACE_CONFIGS) / sizeof(INTERFACE_CONFIGS[0]);
 
-// A message in flight longer than this is reported as timed out.
 constexpr std::chrono::milliseconds MSG_TIMEOUT{ 5000 };
 
 // =======
 // Logging
 // =======
-// All log output goes through here, so formatting, filtering and the output
-// destination can be changed in one place. printf-style:
-//   Log::info("Fetched %u users", (unsigned)n);
+// printf-style, e.g. Log::info("Fetched %u users", (unsigned)n);
 class Log {
 public:
   static void info(const char *fmt, ...) {
@@ -160,7 +155,6 @@ public:
     name_ = std::move(name);
   }
 
-  // The protocol this specific device actually speaks.
   Protocol protocol() const {
     return protocol_;
   }
@@ -168,7 +162,6 @@ public:
     protocol_ = protocol;
   }
 
-  // Smoothed (exponential moving average) duration of this device's messages.
   std::chrono::milliseconds avg_msg_duration() const {
     return avg_msg_duration_;
   }
@@ -217,13 +210,10 @@ private:
 // ==============
 // LoRa interface
 // ==============
-// One physical radio: its fixed hardware config plus the runtime state of the
-// message currently in flight. Message timing uses the monotonic clock (immune
-// to Wi-Fi/NTP clock jumps) and whole milliseconds, which is ample resolution
-// for LoRa air times.
+// Message timing uses the monotonic clock (immune to Wi-Fi/NTP clock jumps)
+// and whole milliseconds, which is ample resolution for LoRa air times.
 class Interface {
 public:
-  // --- Config ---
   void configure(const InterfaceConfig &config) {
     config_ = config;
   }
@@ -232,7 +222,6 @@ public:
     return config_;
   }
 
-  // --- Message payload ---
   const std::string &payload() const {
     return payload_;
   }
@@ -240,7 +229,6 @@ public:
     payload_ = std::move(payload);
   }
 
-  // --- Message timing ---
   std::chrono::steady_clock::time_point msg_start() const {
     return msg_start_;
   }
@@ -288,7 +276,6 @@ public:
   explicit CsvParser(RowHandler onRow)
     : on_row_(std::move(onRow)) {}
 
-  // --- Input ---
   void feed(char c) {
     if (in_quotes_) {
       if (quote_pending_) {
@@ -338,8 +325,8 @@ public:
     }
   }
 
-  // --- Row access (valid inside the row handler) ---
-  // Value of the named column in the current row ("" if missing).
+  // Value of the named column in the current row ("" if missing). Only valid
+  // inside the row handler.
   std::string get(const char *column) const {
     for (std::size_t i = 0; i < header_.size() && i < fields_.size(); ++i) {
       if (header_[i] == column) {
@@ -518,7 +505,6 @@ bool fetchUsers(SupabaseClient &sb, std::vector<User> &out,
   return true;
 }
 
-// Fetch devices and attach each one to its owner's device list.
 bool fetchDevices(SupabaseClient &sb, std::vector<User> &us,
                   const std::map<std::string, std::size_t> &uuidToIndex) {
   std::size_t count = 0;
@@ -552,7 +538,6 @@ bool fetchDevices(SupabaseClient &sb, std::vector<User> &us,
   return true;
 }
 
-// One-time load of users and devices from Supabase (called from setup()).
 bool loadFromSupabase() {
   std::vector<User> fresh;
   std::map<std::string, std::size_t> uuidToIndex;
@@ -583,7 +568,6 @@ void setup() {
   Log::info("Configured %u LoRa interface(s)", (unsigned)INTERFACE_COUNT);
   // TODO: initialise each radio here using interfaces[i].config() pins/params.
 
-  // Connect to Wi-Fi
   Log::info("Connecting to Wi-Fi...");
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
   while (WiFi.status() != WL_CONNECTED) {
@@ -591,9 +575,8 @@ void setup() {
   }
   Log::info("Wi-Fi connected");
 
-  // Configure SSL client
   ssl_client.setInsecure();
-  ssl_client.setTimeout(SSL_READ_TIMEOUT_S);  // read timeout (seconds)
+  ssl_client.setTimeout(SSL_READ_TIMEOUT_S);
   ssl_client.setHandshakeTimeout(SSL_HANDSHAKE_TIMEOUT_S);
 
   initSupabase(supabase, ssl_client);
