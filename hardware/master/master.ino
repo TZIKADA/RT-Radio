@@ -33,6 +33,7 @@
 #include <cstdarg>
 #include <cstddef>
 #include <cstdint>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
@@ -216,6 +217,14 @@ public:
     return devices_;
   }
 
+  std::chrono::milliseconds total_avg_msg_duration() const {
+    std::chrono::milliseconds total{ 0 };
+    for (const Device &device : devices_) {
+      total += device.avg_msg_duration();
+    }
+    return total;
+  }
+
 private:
   std::string name_{};
   std::vector<Device> devices_{};
@@ -249,6 +258,17 @@ public:
   }
   std::vector<std::size_t> &assigned_users() {
     return assigned_users_;
+  }
+
+  std::chrono::milliseconds total_avg_msg_duration(
+    const std::vector<User> &all_users) const {
+    std::chrono::milliseconds total{ 0 };
+    for (std::size_t user_index : assigned_users_) {
+      if (user_index < all_users.size()) {
+        total += all_users[user_index].total_avg_msg_duration();
+      }
+    }
+    return total;
   }
 
   std::chrono::steady_clock::time_point msg_start() const {
@@ -397,6 +417,17 @@ struct SupabaseClient {
   String restPath;
   WiFiClientSecure *ssl;
 };
+
+std::chrono::milliseconds scale_duration_to_sf(
+  std::chrono::milliseconds duration, int source_sf, int target_sf) {
+  // Approximation: each SF step roughly doubles airtime when other radio
+  // parameters and payload size are unchanged.
+  const double scaled_ms = std::ldexp(
+    static_cast<double>(duration.count()), target_sf - source_sf);
+  return std::chrono::milliseconds{
+    static_cast<std::chrono::milliseconds::rep>(std::llround(scaled_ms))
+  };
+}
 
 // ============
 // Global state
