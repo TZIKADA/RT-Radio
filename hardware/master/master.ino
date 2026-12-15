@@ -8,7 +8,9 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cstdarg>
 #include <cstddef>
+#include <cstdio>
 #include <cstdlib>
 #include <functional>
 #include <map>
@@ -23,6 +25,15 @@
 
 // --- Serial ---
 constexpr unsigned long SERIAL_BAUD = 115200;
+
+// --- Logging ---
+enum class LogLevel {
+  Info,
+  Warn,
+  Error,
+};
+constexpr LogLevel LOG_LEVEL = LogLevel::Info;  // messages below this are dropped
+constexpr std::size_t LOG_BUFFER_SIZE = 256;    // longer messages are truncated
 
 // --- Wi-Fi ---
 constexpr const char *WIFI_SSID = "";
@@ -66,6 +77,47 @@ constexpr std::size_t INTERFACE_COUNT =
 
 // A message in flight longer than this is reported as timed out.
 constexpr std::chrono::milliseconds MSG_TIMEOUT{ 5000 };
+
+// =======
+// Logging
+// =======
+// All log output goes through here, so formatting, filtering and the output
+// destination can be changed in one place. printf-style:
+//   Log::info("Fetched %u users", (unsigned)n);
+class Log {
+public:
+  static void info(const char *fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
+    write(LogLevel::Info, "INFO", fmt, args);
+    va_end(args);
+  }
+
+  static void warn(const char *fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
+    write(LogLevel::Warn, "WARN", fmt, args);
+    va_end(args);
+  }
+
+  static void error(const char *fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
+    write(LogLevel::Error, "ERROR", fmt, args);
+    va_end(args);
+  }
+
+private:
+  static void write(LogLevel level, const char *tag, const char *fmt,
+                    va_list args) {
+    if (level < LOG_LEVEL) {
+      return;
+    }
+    char buf[LOG_BUFFER_SIZE];
+    vsnprintf(buf, sizeof(buf), fmt, args);
+    Serial.printf("[%s] %s\n", tag, buf);
+  }
+};
 
 // ====
 // Data
@@ -267,16 +319,16 @@ public:
     msg_start_ = now;
   }
 
-  // Returns true (and prints a warning) if the current message has been in
-  // flight longer than MSG_TIMEOUT. Stateless: prints on every call while over.
+  // Returns true (and logs a warning) if the current message has been in
+  // flight longer than MSG_TIMEOUT. Stateless: logs on every call while over.
   bool msg_timed_out() const {
     const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
       std::chrono::steady_clock::now() - msg_start_);
     if (elapsed <= MSG_TIMEOUT) {
       return false;
     }
-    Serial.printf("%s: message timed out (%ld ms elapsed, limit %ld ms)\n",
-                  config_.name, (long)elapsed.count(), (long)MSG_TIMEOUT.count());
+    Log::warn("%s: message timed out (%ld ms elapsed, limit %ld ms)",
+              config_.name, (long)elapsed.count(), (long)MSG_TIMEOUT.count());
     return true;
   }
 
@@ -333,7 +385,7 @@ bool supabaseGetCsv(SupabaseClient &sb, const String &table,
   HTTPClient http;
   http.useHTTP10(true);  // avoids chunked encoding so the body streams raw
   if (!http.begin(*sb.ssl, endpoint)) {
-    Serial.println("HTTP begin failed: " + endpoint);
+    Log::error("HTTP begin failed: %s", endpoint.c_str());
     return false;
   }
   http.addHeader("apikey", sb.apiKey);
@@ -342,8 +394,8 @@ bool supabaseGetCsv(SupabaseClient &sb, const String &table,
 
   int code = http.GET();
   if (code != HTTP_CODE_OK) {
-    Serial.printf("GET %s failed: %d\n", table.c_str(), code);
-    Serial.println(http.getString());
+    Log::error("GET %s failed: %d", table.c_str(), code);
+    Log::error("Response body: %s", http.getString().c_str());
     http.end();
     return false;
   }
@@ -358,7 +410,7 @@ bool supabaseGetCsv(SupabaseClient &sb, const String &table,
     int n = stream.read(buf, sizeof(buf));
     if (n <= 0) {
       if (millis() - lastDataMs > idleLimitMs) {
-        Serial.printf("GET %s timed out\n", table.c_str());
+        Log::error("GET %s timed out", table.c_str());
         http.end();
         return false;
       }
@@ -415,7 +467,7 @@ bool fetchUsers(SupabaseClient &sb, std::vector<User> &out,
   if (!ok) {
     return false;
   }
-  Serial.printf("Fetched %u users\n", (unsigned)out.size());
+  Log::info("Fetched %u users", (unsigned)out.size());
   return true;
 }
 
@@ -435,8 +487,8 @@ bool fetchDevices(SupabaseClient &sb, std::vector<User> &us,
 
       Protocol proto;
       if (!parseProtocol(row.get("protocol").c_str(), proto)) {
-        Serial.printf("Skipping device '%s' of user %u: unknown protocol\n",
-                      row.get("name").c_str(), (unsigned)it->second);
+        Log::warn("Skipping device '%s' of user %u: unknown protocol",
+                  row.get("name").c_str(), (unsigned)it->second);
         return;
       }
 
@@ -449,7 +501,7 @@ bool fetchDevices(SupabaseClient &sb, std::vector<User> &us,
   if (!ok) {
     return false;
   }
-  Serial.printf("Fetched %u devices\n", (unsigned)count);
+  Log::info("Fetched %u devices", (unsigned)count);
   return true;
 }
 
@@ -468,8 +520,8 @@ bool loadFromSupabase() {
   users = std::move(fresh);
 
   for (std::size_t i = 0; i < users.size(); ++i) {
-    Serial.printf("User %u (%s): %u device(s)\n", (unsigned)i,
-                  users[i].name().c_str(), (unsigned)users[i].devices().size());
+    Log::info("User %u (%s): %u device(s)", (unsigned)i,
+              users[i].name().c_str(), (unsigned)users[i].devices().size());
   }
   return true;
 }
@@ -481,17 +533,16 @@ void setup() {
   Serial.begin(SERIAL_BAUD);
 
   initInterfaces();
-  Serial.printf("Configured %u LoRa interface(s)\n", (unsigned)INTERFACE_COUNT);
+  Log::info("Configured %u LoRa interface(s)", (unsigned)INTERFACE_COUNT);
   // TODO: initialise each radio here using interfaces[i].config() pins/params.
 
   // Connect to Wi-Fi
+  Log::info("Connecting to Wi-Fi...");
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-  Serial.print("Connecting to Wi-Fi");
   while (WiFi.status() != WL_CONNECTED) {
-    Serial.print(".");
     delay(WIFI_POLL_MS);
   }
-  Serial.println();
+  Log::info("Wi-Fi connected");
 
   // Configure SSL client
   ssl_client.setInsecure();
@@ -501,7 +552,7 @@ void setup() {
   initSupabase(supabase, ssl_client);
 
   if (!loadFromSupabase()) {
-    Serial.println("Failed to load users/devices from Supabase");
+    Log::error("Failed to load users/devices from Supabase");
   }
 }
 
