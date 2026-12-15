@@ -602,13 +602,15 @@ void startTasks() {
   if (xTaskCreatePinnedToCore(communicationTask, "communication",
                               COMM_TASK_STACK_BYTES, nullptr,
                               COMM_TASK_PRIORITY, nullptr,
-                              COMM_TASK_CORE) != pdPASS) {
+                              COMM_TASK_CORE)
+      != pdPASS) {
     Log::error("Failed to start communication task");
   }
   if (xTaskCreatePinnedToCore(dataControlTask, "data_control",
                               DATA_TASK_STACK_BYTES, nullptr,
                               DATA_TASK_PRIORITY, nullptr,
-                              DATA_TASK_CORE) != pdPASS) {
+                              DATA_TASK_CORE)
+      != pdPASS) {
     Log::error("Failed to start data control task");
   }
 }
