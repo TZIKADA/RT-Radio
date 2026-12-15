@@ -75,9 +75,6 @@ enum class Protocol {
 
 // Message timing uses the monotonic clock (immune to Wi-Fi/NTP clock jumps)
 // and whole milliseconds, which is ample resolution for LoRa air times.
-using Clock = std::chrono::steady_clock;
-using Duration = std::chrono::milliseconds;
-
 class Device {
 public:
   int id() const {
@@ -110,18 +107,18 @@ public:
   }
 
   // Smoothed (exponential moving average) duration of this device's messages.
-  Duration avg_msg_duration() const {
+  std::chrono::milliseconds avg_msg_duration() const {
     return avg_msg_duration_;
   }
-  void set_avg_msg_duration(Duration d) {
+  void set_avg_msg_duration(std::chrono::milliseconds d) {
     avg_msg_duration_ = d;
   }
 
   // Folds a newly measured message duration into the average:
   //   avg = (avg * 3 + sample) / 4
   // The first sample seeds the average directly so it isn't dragged toward 0.
-  void record_msg_duration(Duration sample) {
-    if (avg_msg_duration_ == Duration::zero()) {
+  void record_msg_duration(std::chrono::milliseconds sample) {
+    if (avg_msg_duration_ == std::chrono::milliseconds::zero()) {
       avg_msg_duration_ = sample;
     } else {
       avg_msg_duration_ = (avg_msg_duration_ * 3 + sample) / 4;
@@ -133,7 +130,7 @@ private:
   int owner_id_{};
   std::string name_{};
   Protocol protocol_{};
-  Duration avg_msg_duration_{};
+  std::chrono::milliseconds avg_msg_duration_{};
 };
 
 class User {
@@ -276,25 +273,25 @@ public:
     payload_ = std::move(payload);
   }
 
-  Clock::time_point msg_start() const {
+  std::chrono::steady_clock::time_point msg_start() const {
     return msg_start_;
   }
 
   void start_message_clock() {
-    msg_start_ = Clock::now();
+    msg_start_ = std::chrono::steady_clock::now();
   }
 
   void finish_message_clock(Device &device) {
-    const Clock::time_point now = Clock::now();
+    const auto now = std::chrono::steady_clock::now();
     device.record_msg_duration(
-      std::chrono::duration_cast<Duration>(now - msg_start_));
+      std::chrono::duration_cast<std::chrono::milliseconds>(now - msg_start_));
     msg_start_ = now;
   }
 
 private:
   InterfaceConfig config_{};
   std::string payload_{};
-  Clock::time_point msg_start_{};
+  std::chrono::steady_clock::time_point msg_start_{};
 };
 
 // ========
