@@ -13,7 +13,8 @@
 //  10. Supabase access      supabaseGetCsv
 //  11. Data loading         parseProtocol, fetchUsers, fetchDevices,
 //                           loadFromSupabase
-//  12. Arduino entry points setup, loop
+//  12. Tasks                communicationTask, dataControlTask, startTasks
+//  13. Arduino entry points setup, loop
 //
 // NOTE: every class/struct must be defined above the first free function (9).
 // The Arduino preprocessor inserts auto-generated function prototypes before
@@ -31,6 +32,7 @@
 #include <chrono>
 #include <cstdarg>
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
@@ -95,6 +97,18 @@ constexpr std::size_t INTERFACE_COUNT =
   sizeof(INTERFACE_CONFIGS) / sizeof(INTERFACE_CONFIGS[0]);
 
 constexpr std::chrono::milliseconds MSG_TIMEOUT{ 5000 };
+
+// --- Tasks ---
+// tskNO_AFFINITY lets the scheduler pick a core (also works on single-core chips).
+constexpr uint32_t COMM_TASK_STACK_BYTES = 4096;
+constexpr UBaseType_t COMM_TASK_PRIORITY = 2;
+constexpr BaseType_t COMM_TASK_CORE = tskNO_AFFINITY;
+constexpr uint32_t COMM_LOOP_DELAY_MS = 10;
+
+constexpr uint32_t DATA_TASK_STACK_BYTES = 4096;
+constexpr UBaseType_t DATA_TASK_PRIORITY = 1;
+constexpr BaseType_t DATA_TASK_CORE = tskNO_AFFINITY;
+constexpr uint32_t DATA_LOOP_DELAY_MS = 10;
 
 // =======
 // Logging
@@ -558,6 +572,38 @@ bool loadFromSupabase() {
   return true;
 }
 
+// =====
+// Tasks
+// =====
+void communicationTask(void *) {
+  for (;;) {
+    // TODO: state logging, LoRa activation.
+    vTaskDelay(pdMS_TO_TICKS(COMM_LOOP_DELAY_MS));
+  }
+}
+
+void dataControlTask(void *) {
+  for (;;) {
+    // TODO: load balancing, queuing, device settings.
+    vTaskDelay(pdMS_TO_TICKS(DATA_LOOP_DELAY_MS));
+  }
+}
+
+void startTasks() {
+  if (xTaskCreatePinnedToCore(communicationTask, "communication",
+                              COMM_TASK_STACK_BYTES, nullptr,
+                              COMM_TASK_PRIORITY, nullptr,
+                              COMM_TASK_CORE) != pdPASS) {
+    Log::error("Failed to start communication task");
+  }
+  if (xTaskCreatePinnedToCore(dataControlTask, "data_control",
+                              DATA_TASK_STACK_BYTES, nullptr,
+                              DATA_TASK_PRIORITY, nullptr,
+                              DATA_TASK_CORE) != pdPASS) {
+    Log::error("Failed to start data control task");
+  }
+}
+
 // ====================
 // Arduino entry points
 // ====================
@@ -584,7 +630,11 @@ void setup() {
   if (!loadFromSupabase()) {
     Log::error("Failed to load users/devices from Supabase");
   }
+
+  startTasks();
 }
 
+// All work happens in the tasks; remove the Arduino loop task.
 void loop() {
+  vTaskDelete(nullptr);
 }
