@@ -9,15 +9,16 @@
 //   6. CSV parsing          CsvParser
 //   7. Supabase client      SupabaseClient
 //   8. Message composition  MessageType, WakeupTarget, Message
-//   9. Global state
-//  10. Initialization       init_interfaces, init_supabase
-//  11. Supabase access      supabase_get_csv
-//  12. Data loading         parse_protocol, fetch_users, fetch_devices,
+//   9. Utility functions    scale_duration_for_sf
+//  10. Global state
+//  11. Initialization       init_interfaces, init_supabase
+//  12. Supabase access      supabase_get_csv
+//  13. Data loading         parse_protocol, fetch_users, fetch_devices,
 //                           load_from_supabase
-//  13. Tasks                communication_task, data_control_task, start_tasks
-//  14. Arduino entry points setup, loop
+//  14. Tasks                communication_task, data_control_task, start_tasks
+//  15. Arduino entry points setup, loop
 //
-// NOTE: every class/struct must be defined above the first free function (9).
+// NOTE: every class/struct is defined before the free-function sections below.
 // The Arduino preprocessor inserts auto-generated function prototypes before
 // the first function, so a type defined after it can't be used in a signature.
 
@@ -115,7 +116,6 @@ constexpr uint32_t DATA_LOOP_DELAY_MS = 10;
 // =======
 // Logging
 // =======
-// printf-style, e.g. Log::info("Fetched %u users", (unsigned)n);
 class Log {
 public:
   static void info(const char *fmt, ...) {
@@ -246,13 +246,6 @@ public:
     return config_;
   }
 
-  const std::string &payload() const {
-    return payload_;
-  }
-  void set_payload(std::string payload) {
-    payload_ = std::move(payload);
-  }
-
   // Indices into the global `users` vector; assigned at runtime, not config.
   const std::vector<std::size_t> &assigned_users() const {
     return assigned_users_;
@@ -300,11 +293,18 @@ public:
     return true;
   }
 
+  const std::string &payload() const {
+    return payload_;
+  }
+  void set_payload(std::string payload) {
+    payload_ = std::move(payload);
+  }
+
 private:
   InterfaceConfig config_{};
-  std::string payload_{};
   std::vector<std::size_t> assigned_users_{};
   std::chrono::steady_clock::time_point message_start_time_{};
+  std::string payload_{};
 };
 
 // ===========
@@ -529,6 +529,9 @@ private:
   std::vector<std::uint8_t> payload_{};
 };
 
+// =================
+// Utility functions
+// =================
 std::chrono::milliseconds scale_duration_for_sf(
   std::chrono::milliseconds duration, int source_sf, int target_sf) {
   // Approximation: each SF step roughly doubles airtime when other radio
