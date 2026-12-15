@@ -9,7 +9,7 @@
 //   6. Message composition  MessageType, WakeupTarget, Message
 //   7. Utility functions    scale_duration_for_sf
 //   8. Global state
-//   9. Initialization       init_interfaces, init_radios
+//   9. Initialization       init_interfaces
 //  10. Supabase access      supabase_get_json
 //  11. Data loading         parse_protocol, fetch_users, fetch_devices,
 //                           load_from_supabase
@@ -25,8 +25,6 @@
 // =======
 #include <ArduinoJson.h>  // ArduinoJson 7
 #include <HTTPClient.h>
-#include <RadioLib.h>
-#include <SPI.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 
@@ -38,7 +36,6 @@
 #include <cmath>
 #include <cstdio>
 #include <map>
-#include <new>
 #include <string>
 #include <utility>
 #include <vector>
@@ -80,44 +77,19 @@ constexpr int SSL_HANDSHAKE_TIMEOUT_S = 5;
 struct InterfaceConfig {
   const char *name;
   int pin_cs;
-  int pin_dio0;
+  int pin_irq;
   int pin_rst;
+  int pin_busy;
+  double freq_mhz;
+  int baud;
   int spreading_factor;
 };
 
-// RadioLib settings shared by every interface and device protocol.
-constexpr double LORA_BANDWIDTH_KHZ = 125.0;
-constexpr int LORA_CODING_RATE = 7;  // 4/7
-constexpr unsigned char LORA_SYNC_WORD = 0xA7;
-constexpr int LORA_TX_POWER_DBM = 10;
-constexpr unsigned int LORA_PREAMBLE_SYMBOLS = 8;
-
-// The master broadcasts News on these discovery channels. Devices are assigned
-// only frequencies from the designatable pool.
-constexpr double NEWS_FREQUENCIES_MHZ[] = {
-  915.0,
-};
-constexpr std::size_t NEWS_FREQUENCY_COUNT =
-  sizeof(NEWS_FREQUENCIES_MHZ) / sizeof(NEWS_FREQUENCIES_MHZ[0]);
-
-constexpr double DESIGNATABLE_FREQUENCIES_MHZ[] = {
-  915.2,
-  915.4,
-  915.6,
-};
-constexpr std::size_t DESIGNATABLE_FREQUENCY_COUNT =
-  sizeof(DESIGNATABLE_FREQUENCIES_MHZ) / sizeof(DESIGNATABLE_FREQUENCIES_MHZ[0]);
-
-static_assert(NEWS_FREQUENCY_COUNT > 0,
-              "At least one News frequency must be configured.");
-static_assert(DESIGNATABLE_FREQUENCY_COUNT > 0,
-              "At least one designatable frequency must be configured.");
-
-// Fields: name, CS, DIO0, RESET, spreading factor.
-// The RFM95/SX1276 has no BUSY pin. SPI uses the ESP32 default SPI pins.
+// Fields: name, CS, IRQ, RST, BUSY, freq MHz, baud, spreading factor.
+// NOTE: pin numbers and radio parameters below are placeholders.
 constexpr InterfaceConfig INTERFACE_CONFIGS[] = {
-  { "lora0", 5, 4, 14, 7 },
-  { "lora1", 15, 16, 17, 9 },
+  { "lora0", 5, 4, 14, 13, 915.0, 9600, 7 },
+  { "lora1", 15, 16, 17, 18, 915.0, 9600, 9 },
 };
 constexpr std::size_t INTERFACE_COUNT =
   sizeof(INTERFACE_CONFIGS) / sizeof(INTERFACE_CONFIGS[0]);
@@ -285,15 +257,6 @@ public:
     return config_;
   }
 
-  void set_radio(Module *module, SX1276 *radio) {
-    module_ = module;
-    radio_ = radio;
-  }
-
-  SX1276 *radio() const {
-    return radio_;
-  }
-
   // Indices into the global `users` vector; assigned at runtime, not config.
   const std::vector<std::size_t> &assigned_users() const {
     return assigned_users_;
@@ -350,8 +313,6 @@ public:
 
 private:
   InterfaceConfig config_{};
-  Module *module_{};
-  SX1276 *radio_{};
   std::vector<std::size_t> assigned_users_{};
   std::chrono::steady_clock::time_point message_start_time_{};
   std::string payload_{};
@@ -500,66 +461,6 @@ void init_interfaces() {
   for (std::size_t i = 0; i < INTERFACE_COUNT; ++i) {
     interfaces[i].configure(INTERFACE_CONFIGS[i]);
   }
-}
-
-bool init_radios() {
-  // The ESP32 and all RFM95 modules share the default SPI bus.
-  SPI.begin();
-
-  bool all_ready = true;
-  for (std::size_t i = 0; i < INTERFACE_COUNT; ++i) {
-    const InterfaceConfig &config = interfaces[i].config();
-
-    // SX1276/RFM95: CS, DIO0, RESET, and optional DIO1 (not connected here).
-    Module *module = new (std::nothrow) Module(
-      config.pin_cs, config.pin_dio0, config.pin_rst, RADIOLIB_NC);
-    if (!module) {
-      Log::error("%s: failed to allocate RadioLib module", config.name);
-      all_ready = false;
-      continue;
-    }
-
-    SX1276 *radio = new (std::nothrow) SX1276(module);
-    if (!radio) {
-      Log::error("%s: failed to allocate RadioLib driver", config.name);
-      delete module;
-      all_ready = false;
-      continue;
-    }
-
-    interfaces[i].set_radio(module, radio);
-
-    const int state = radio->begin(
-      NEWS_FREQUENCIES_MHZ[0],
-      LORA_BANDWIDTH_KHZ,
-      config.spreading_factor,
-      LORA_CODING_RATE,
-      LORA_SYNC_WORD,
-      LORA_TX_POWER_DBM,
-      LORA_PREAMBLE_SYMBOLS,
-      0  // automatic gain control
-    );
-    if (state != RADIOLIB_ERR_NONE) {
-      Log::error("%s: RadioLib initialization failed (code %d)",
-                 config.name, state);
-      all_ready = false;
-      continue;
-    }
-
-    const int crc_state = radio->setCRC(true);
-    if (crc_state != RADIOLIB_ERR_NONE) {
-      Log::error("%s: failed to enable LoRa CRC (code %d)",
-                 config.name, crc_state);
-      all_ready = false;
-      continue;
-    }
-
-    Log::info("%s initialized at %.3f MHz (SF%d)",
-              config.name, NEWS_FREQUENCIES_MHZ[0],
-              config.spreading_factor);
-  }
-
-  return all_ready;
 }
 
 // ===============
@@ -804,9 +705,7 @@ void setup() {
 
   init_interfaces();
   Log::info("Configured %u LoRa interface(s)", (unsigned)INTERFACE_COUNT);
-  if (!init_radios()) {
-    Log::error("One or more LoRa interfaces failed to initialize");
-  }
+  // TODO: initialise each radio here using interfaces[i].config() pins/params.
 
   Log::info("Connecting to Wi-Fi...");
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
