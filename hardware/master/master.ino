@@ -8,13 +8,13 @@
 //   5. LoRa interface       Interface
 //   6. CSV parsing          CsvParser
 //   7. Supabase client      SupabaseClient
-//   8. Message composition  MessageType, WakeupScope, Message
+//   8. Message composition  MessageType, WakeupTarget, Message
 //   9. Global state
-//  10. Initialization       initInterfaces, initSupabase
-//  11. Supabase access      supabaseGetCsv
-//  12. Data loading         parseProtocol, fetchUsers, fetchDevices,
-//                           loadFromSupabase
-//  13. Tasks                communicationTask, dataControlTask, startTasks
+//  10. Initialization       init_interfaces, init_supabase
+//  11. Supabase access      supabase_get_csv
+//  12. Data loading         parse_protocol, fetch_users, fetch_devices,
+//                           load_from_supabase
+//  13. Tasks                communication_task, data_control_task, start_tasks
 //  14. Arduino entry points setup, loop
 //
 // NOTE: every class/struct must be defined above the first free function (9).
@@ -178,28 +178,28 @@ public:
     protocol_ = protocol;
   }
 
-  std::chrono::milliseconds avg_msg_duration() const {
-    return avg_msg_duration_;
+  std::chrono::milliseconds load() const {
+    return load_;
   }
-  void set_avg_msg_duration(std::chrono::milliseconds d) {
-    avg_msg_duration_ = d;
+  void set_load(std::chrono::milliseconds d) {
+    load_ = d;
   }
 
   // Folds a newly measured message duration into the average:
   //   avg = (avg * 3 + sample) / 4
   // The first sample seeds the average directly so it isn't dragged toward 0.
-  void record_msg_duration(std::chrono::milliseconds sample) {
-    if (avg_msg_duration_ == std::chrono::milliseconds::zero()) {
-      avg_msg_duration_ = sample;
+  void update_load(std::chrono::milliseconds sample) {
+    if (load_ == std::chrono::milliseconds::zero()) {
+      load_ = sample;
     } else {
-      avg_msg_duration_ = (avg_msg_duration_ * 3 + sample) / 4;
+      load_ = (load_ * 3 + sample) / 4;
     }
   }
 
 private:
   std::string name_{};
   Protocol protocol_{};
-  std::chrono::milliseconds avg_msg_duration_{};
+  std::chrono::milliseconds load_{};
 };
 
 class User {
@@ -218,10 +218,10 @@ public:
     return devices_;
   }
 
-  std::chrono::milliseconds total_avg_msg_duration() const {
+  std::chrono::milliseconds load() const {
     std::chrono::milliseconds total{ 0 };
     for (const Device &device : devices_) {
-      total += device.avg_msg_duration();
+      total += device.load();
     }
     return total;
   }
@@ -261,37 +261,37 @@ public:
     return assigned_users_;
   }
 
-  std::chrono::milliseconds total_avg_msg_duration(
+  std::chrono::milliseconds load(
     const std::vector<User> &all_users) const {
     std::chrono::milliseconds total{ 0 };
     for (std::size_t user_index : assigned_users_) {
       if (user_index < all_users.size()) {
-        total += all_users[user_index].total_avg_msg_duration();
+        total += all_users[user_index].load();
       }
     }
     return total;
   }
 
-  std::chrono::steady_clock::time_point msg_start() const {
-    return msg_start_;
+  std::chrono::steady_clock::time_point message_started_at() const {
+    return message_start_time_;
   }
 
-  void start_message_clock() {
-    msg_start_ = std::chrono::steady_clock::now();
+  void message_start_time() {
+    message_start_time_ = std::chrono::steady_clock::now();
   }
 
-  void finish_message_clock(Device &device) {
+  void message_end_time(Device &device) {
     const auto now = std::chrono::steady_clock::now();
-    device.record_msg_duration(
-      std::chrono::duration_cast<std::chrono::milliseconds>(now - msg_start_));
-    msg_start_ = now;
+    device.update_load(
+      std::chrono::duration_cast<std::chrono::milliseconds>(now - message_start_time_));
+    message_start_time_ = now;
   }
 
   // Returns true (and logs a warning) if the current message has been in
   // flight longer than MSG_TIMEOUT. Stateless: logs on every call while over.
-  bool msg_timed_out() const {
+  bool message_timed_out() const {
     const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
-      std::chrono::steady_clock::now() - msg_start_);
+      std::chrono::steady_clock::now() - message_start_time_);
     if (elapsed <= MSG_TIMEOUT) {
       return false;
     }
@@ -304,7 +304,7 @@ private:
   InterfaceConfig config_{};
   std::string payload_{};
   std::vector<std::size_t> assigned_users_{};
-  std::chrono::steady_clock::time_point msg_start_{};
+  std::chrono::steady_clock::time_point message_start_time_{};
 };
 
 // ===========
@@ -317,8 +317,8 @@ class CsvParser {
 public:
   using RowHandler = std::function<void(const CsvParser &)>;
 
-  explicit CsvParser(RowHandler onRow)
-    : on_row_(std::move(onRow)) {}
+  explicit CsvParser(RowHandler on_row)
+    : on_row_(std::move(on_row)) {}
 
   void feed(char c) {
     if (in_quotes_) {
@@ -413,9 +413,9 @@ private:
 // ===============
 struct SupabaseClient {
   String url;
-  String apiKey;
-  String authToken;
-  String restPath;
+  String api_key;
+  String auth_token;
+  String rest_path;
   WiFiClientSecure *ssl;
 };
 
@@ -427,7 +427,7 @@ enum class MessageType : std::uint8_t {
   Wakeup = 0x02,
 };
 
-enum class WakeupScope : std::uint8_t {
+enum class WakeupTarget : std::uint8_t {
   User = 0x01,
   Devices = 0x02,
 };
@@ -442,17 +442,17 @@ public:
   bool compose_news(
     std::uint32_t frequency_hz, std::uint64_t monitor_device_id,
     const std::vector<std::uint64_t> &ordered_device_ids) {
-    bytes_.clear();
+    payload_.clear();
     if (frequency_hz == 0 || monitor_device_id == 0 || !valid_device_ids(ordered_device_ids, monitor_device_id)) {
       return false;
     }
 
-    bytes_.reserve(1 + sizeof(std::uint32_t) + sizeof(std::uint64_t) * (1 + ordered_device_ids.size()));
-    bytes_.push_back(static_cast<std::uint8_t>(MessageType::News));
-    append_u32_be(bytes_, frequency_hz);
-    append_u64_be(bytes_, monitor_device_id);
+    payload_.reserve(1 + sizeof(std::uint32_t) + sizeof(std::uint64_t) * (1 + ordered_device_ids.size()));
+    payload_.push_back(static_cast<std::uint8_t>(MessageType::News));
+    append_u32_be(payload_, frequency_hz);
+    append_u64_be(payload_, monitor_device_id);
     for (std::uint64_t device_id : ordered_device_ids) {
-      append_u64_be(bytes_, device_id);
+      append_u64_be(payload_, device_id);
     }
     return true;
   }
@@ -460,15 +460,15 @@ public:
   // User-wide Wakeup layout:
   //   [type][scope = User][user ID: u64]
   bool compose_user_wakeup(std::uint64_t user_id) {
-    bytes_.clear();
+    payload_.clear();
     if (user_id == 0) {
       return false;
     }
 
-    bytes_.reserve(2 + sizeof(std::uint64_t));
-    bytes_.push_back(static_cast<std::uint8_t>(MessageType::Wakeup));
-    bytes_.push_back(static_cast<std::uint8_t>(WakeupScope::User));
-    append_u64_be(bytes_, user_id);
+    payload_.reserve(2 + sizeof(std::uint64_t));
+    payload_.push_back(static_cast<std::uint8_t>(MessageType::Wakeup));
+    payload_.push_back(static_cast<std::uint8_t>(WakeupTarget::User));
+    append_u64_be(payload_, user_id);
     return true;
   }
 
@@ -477,26 +477,26 @@ public:
   // The payload length determines the number of IDs; no count field is needed.
   bool compose_device_wakeup(
     const std::vector<std::uint64_t> &device_ids) {
-    bytes_.clear();
+    payload_.clear();
     if (device_ids.empty() || !valid_device_ids(device_ids, 0)) {
       return false;
     }
 
-    bytes_.reserve(2 + sizeof(std::uint64_t) * device_ids.size());
-    bytes_.push_back(static_cast<std::uint8_t>(MessageType::Wakeup));
-    bytes_.push_back(static_cast<std::uint8_t>(WakeupScope::Devices));
+    payload_.reserve(2 + sizeof(std::uint64_t) * device_ids.size());
+    payload_.push_back(static_cast<std::uint8_t>(MessageType::Wakeup));
+    payload_.push_back(static_cast<std::uint8_t>(WakeupTarget::Devices));
     for (std::uint64_t device_id : device_ids) {
-      append_u64_be(bytes_, device_id);
+      append_u64_be(payload_, device_id);
     }
     return true;
   }
 
-  const std::vector<std::uint8_t> &data() const {
-    return bytes_;
+  const std::vector<std::uint8_t> &payload() const {
+    return payload_;
   }
 
   void clear() {
-    bytes_.clear();
+    payload_.clear();
   }
 
 private:
@@ -526,10 +526,10 @@ private:
     return true;
   }
 
-  std::vector<std::uint8_t> bytes_{};
+  std::vector<std::uint8_t> payload_{};
 };
 
-std::chrono::milliseconds scale_duration_to_sf(
+std::chrono::milliseconds scale_duration_for_sf(
   std::chrono::milliseconds duration, int source_sf, int target_sf) {
   // Approximation: each SF step roughly doubles airtime when other radio
   // parameters and payload size are unchanged.
@@ -551,29 +551,29 @@ std::vector<User> users;
 // ==============
 // Initialization
 // ==============
-void initInterfaces() {
+void init_interfaces() {
   for (std::size_t i = 0; i < INTERFACE_COUNT; ++i) {
     interfaces[i].configure(INTERFACE_CONFIGS[i]);
   }
 }
 
-void initSupabase(SupabaseClient &sb, WiFiClientSecure &client) {
+void init_supabase(SupabaseClient &sb, WiFiClientSecure &client) {
   sb.url = SUPABASE_URL;
-  sb.apiKey = SUPABASE_API_KEY;
-  sb.authToken = String(SUPABASE_AUTH_TOKEN).length() ? SUPABASE_AUTH_TOKEN
-                                                      : SUPABASE_API_KEY;
-  sb.restPath = SUPABASE_REST_PATH;
+  sb.api_key = SUPABASE_API_KEY;
+  sb.auth_token = String(SUPABASE_AUTH_TOKEN).length() ? SUPABASE_AUTH_TOKEN
+                                                       : SUPABASE_API_KEY;
+  sb.rest_path = SUPABASE_REST_PATH;
   sb.ssl = &client;
 }
 
 // ===============
 // Supabase access
 // ===============
-// Performs GET {url}{restPath}/{table}?{query} as CSV and streams the response
-// through a CsvParser, calling `onRow` once per data row.
-bool supabaseGetCsv(SupabaseClient &sb, const String &table,
-                    const String &query, const CsvParser::RowHandler &onRow) {
-  String endpoint = sb.url + sb.restPath + "/" + table;
+// Performs GET {url}{rest_path}/{table}?{query} as CSV and streams the response
+// through a CsvParser, calling `on_row` once per data row.
+bool supabase_get_csv(SupabaseClient &sb, const String &table,
+                      const String &query, const CsvParser::RowHandler &on_row) {
+  String endpoint = sb.url + sb.rest_path + "/" + table;
   if (query.length()) {
     endpoint += "?" + query;
   }
@@ -584,8 +584,8 @@ bool supabaseGetCsv(SupabaseClient &sb, const String &table,
     Log::error("HTTP begin failed: %s", endpoint.c_str());
     return false;
   }
-  http.addHeader("apikey", sb.apiKey);
-  http.addHeader("Authorization", "Bearer " + sb.authToken);
+  http.addHeader("apikey", sb.api_key);
+  http.addHeader("Authorization", "Bearer " + sb.auth_token);
   http.addHeader("Accept", "text/csv");
 
   int code = http.GET();
@@ -596,16 +596,16 @@ bool supabaseGetCsv(SupabaseClient &sb, const String &table,
     return false;
   }
 
-  CsvParser parser(onRow);
+  CsvParser parser(on_row);
   WiFiClient &stream = http.getStream();
-  const unsigned long idleLimitMs = SSL_READ_TIMEOUT_S * 1000UL;
-  unsigned long lastDataMs = millis();
+  const unsigned long idle_limit_ms = SSL_READ_TIMEOUT_S * 1000UL;
+  unsigned long last_data_ms = millis();
   uint8_t buf[256];
 
   while (http.connected() || stream.available()) {
     int n = stream.read(buf, sizeof(buf));
     if (n <= 0) {
-      if (millis() - lastDataMs > idleLimitMs) {
+      if (millis() - last_data_ms > idle_limit_ms) {
         Log::error("GET %s timed out", table.c_str());
         http.end();
         return false;
@@ -613,7 +613,7 @@ bool supabaseGetCsv(SupabaseClient &sb, const String &table,
       delay(1);
       continue;
     }
-    lastDataMs = millis();
+    last_data_ms = millis();
     for (int k = 0; k < n; ++k) {
       parser.feed(static_cast<char>(buf[k]));
     }
@@ -626,7 +626,7 @@ bool supabaseGetCsv(SupabaseClient &sb, const String &table,
 // ============
 // Data loading
 // ============
-static bool parseProtocol(const char *raw, Protocol &out) {
+static bool parse_protocol(const char *raw, Protocol &out) {
   if (!raw) {
     return false;
   }
@@ -648,19 +648,19 @@ static bool parseProtocol(const char *raw, Protocol &out) {
 }
 
 // Fetch active users, ordered by database id; a user is identified in memory by
-// its index in `out`. `uuidToIndex` maps auth uuid -> that index, which is
+// its index in `out`. `uuid_to_index` maps auth uuid -> that index, which is
 // needed to join devices.owner_id (a uuid) back to its user.
-bool fetchUsers(SupabaseClient &sb, std::vector<User> &out,
-                std::map<std::string, std::size_t> &uuidToIndex) {
+bool fetch_users(SupabaseClient &sb, std::vector<User> &out,
+                 std::map<std::string, std::size_t> &uuid_to_index) {
   out.clear();
-  uuidToIndex.clear();
+  uuid_to_index.clear();
 
-  bool ok = supabaseGetCsv(
+  bool ok = supabase_get_csv(
     sb, "users", "select=uuid,name&active=eq.true&order=id",
     [&](const CsvParser &row) {
       User u;
       u.set_name(row.get("name"));
-      uuidToIndex[row.get("uuid")] = out.size();
+      uuid_to_index[row.get("uuid")] = out.size();
       out.push_back(std::move(u));
     });
   if (!ok) {
@@ -670,21 +670,21 @@ bool fetchUsers(SupabaseClient &sb, std::vector<User> &out,
   return true;
 }
 
-bool fetchDevices(SupabaseClient &sb, std::vector<User> &us,
-                  const std::map<std::string, std::size_t> &uuidToIndex) {
+bool fetch_devices(SupabaseClient &sb, std::vector<User> &us,
+                   const std::map<std::string, std::size_t> &uuid_to_index) {
   std::size_t count = 0;
 
-  bool ok = supabaseGetCsv(
+  bool ok = supabase_get_csv(
     sb, "devices", "select=owner_id,protocol,name&order=id",
     [&](const CsvParser &row) {
-      auto it = uuidToIndex.find(row.get("owner_id"));
-      if (it == uuidToIndex.end()) {
+      auto it = uuid_to_index.find(row.get("owner_id"));
+      if (it == uuid_to_index.end()) {
         return;  // owner inactive or unknown
       }
       User &owner = us[it->second];
 
       Protocol proto;
-      if (!parseProtocol(row.get("protocol").c_str(), proto)) {
+      if (!parse_protocol(row.get("protocol").c_str(), proto)) {
         Log::warn("Skipping device '%s' of user %u: unknown protocol",
                   row.get("name").c_str(), (unsigned)it->second);
         return;
@@ -703,14 +703,14 @@ bool fetchDevices(SupabaseClient &sb, std::vector<User> &us,
   return true;
 }
 
-bool loadFromSupabase() {
+bool load_from_supabase() {
   std::vector<User> fresh;
-  std::map<std::string, std::size_t> uuidToIndex;
+  std::map<std::string, std::size_t> uuid_to_index;
 
-  if (!fetchUsers(supabase, fresh, uuidToIndex)) {
+  if (!fetch_users(supabase, fresh, uuid_to_index)) {
     return false;
   }
-  if (!fetchDevices(supabase, fresh, uuidToIndex)) {
+  if (!fetch_devices(supabase, fresh, uuid_to_index)) {
     return false;
   }
 
@@ -726,29 +726,29 @@ bool loadFromSupabase() {
 // =====
 // Tasks
 // =====
-void communicationTask(void *) {
+void communication_task(void *) {
   for (;;) {
     // TODO: state logging, LoRa activation.
     vTaskDelay(pdMS_TO_TICKS(COMM_LOOP_DELAY_MS));
   }
 }
 
-void dataControlTask(void *) {
+void data_control_task(void *) {
   for (;;) {
     // TODO: load balancing, queuing, device settings.
     vTaskDelay(pdMS_TO_TICKS(DATA_LOOP_DELAY_MS));
   }
 }
 
-void startTasks() {
-  if (xTaskCreatePinnedToCore(communicationTask, "communication",
+void start_tasks() {
+  if (xTaskCreatePinnedToCore(communication_task, "communication",
                               COMM_TASK_STACK_BYTES, nullptr,
                               COMM_TASK_PRIORITY, nullptr,
                               COMM_TASK_CORE)
       != pdPASS) {
     Log::error("Failed to start communication task");
   }
-  if (xTaskCreatePinnedToCore(dataControlTask, "data_control",
+  if (xTaskCreatePinnedToCore(data_control_task, "data_control",
                               DATA_TASK_STACK_BYTES, nullptr,
                               DATA_TASK_PRIORITY, nullptr,
                               DATA_TASK_CORE)
@@ -763,7 +763,7 @@ void startTasks() {
 void setup() {
   Serial.begin(SERIAL_BAUD);
 
-  initInterfaces();
+  init_interfaces();
   Log::info("Configured %u LoRa interface(s)", (unsigned)INTERFACE_COUNT);
   // TODO: initialise each radio here using interfaces[i].config() pins/params.
 
@@ -778,13 +778,13 @@ void setup() {
   ssl_client.setTimeout(SSL_READ_TIMEOUT_S);
   ssl_client.setHandshakeTimeout(SSL_HANDSHAKE_TIMEOUT_S);
 
-  initSupabase(supabase, ssl_client);
+  init_supabase(supabase, ssl_client);
 
-  if (!loadFromSupabase()) {
+  if (!load_from_supabase()) {
     Log::error("Failed to load users/devices from Supabase");
   }
 
-  startTasks();
+  start_tasks();
 }
 
 // All work happens in the tasks; remove the Arduino loop task.
