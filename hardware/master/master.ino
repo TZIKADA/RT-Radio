@@ -30,6 +30,7 @@
 #include <WiFiClientSecure.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <cctype>
 #include <chrono>
 #include <cstdarg>
@@ -154,8 +155,8 @@ private:
 // ==========
 // Data model
 // ==========
-// Users and devices are loaded from the database. Both are identified in
-// memory by their index (a device by its position in its owner's list).
+// Users and devices keep their API IDs; vector indices are local lookup
+// shortcuts only.
 enum class Protocol {
   Mistry,
   RadioHead,
@@ -164,6 +165,13 @@ enum class Protocol {
 
 class Device {
 public:
+  std::int64_t id() const {
+    return id_;
+  }
+  void set_id(std::int64_t id) {
+    id_ = id;
+  }
+
   const std::string &name() const {
     return name_;
   }
@@ -197,6 +205,7 @@ public:
   }
 
 private:
+  std::int64_t id_{};
   std::string name_{};
   Protocol protocol_{};
   std::chrono::milliseconds load_{};
@@ -204,6 +213,13 @@ private:
 
 class User {
 public:
+  std::int64_t id() const {
+    return id_;
+  }
+  void set_id(std::int64_t id) {
+    id_ = id;
+  }
+
   const std::string &name() const {
     return name_;
   }
@@ -227,6 +243,7 @@ public:
   }
 
 private:
+  std::int64_t id_{};
   std::string name_{};
   std::vector<Device> devices_{};
 };
@@ -435,58 +452,58 @@ enum class WakeupTarget : std::uint8_t {
 class Message {
 public:
   // News layout:
-  //   [type][frequency Hz: u32][monitor device ID: u64][device IDs: u64...]
+  //   [type][frequency Hz: u32][monitor device ID: i64][device IDs: i64...]
   // The monitor is always the stable first participant. The final listed
   // device returns to the monitor; the monitor is not repeated in the list.
   // The same bytes can be sent on either the global or local News channel.
   bool compose_news(
-    std::uint32_t frequency_hz, std::uint64_t monitor_device_id,
-    const std::vector<std::uint64_t> &ordered_device_ids) {
+    std::uint32_t frequency_hz, std::int64_t monitor_device_id,
+    const std::vector<std::int64_t> &ordered_device_ids) {
     payload_.clear();
     if (frequency_hz == 0 || monitor_device_id == 0 || !valid_device_ids(ordered_device_ids, monitor_device_id)) {
       return false;
     }
 
-    payload_.reserve(1 + sizeof(std::uint32_t) + sizeof(std::uint64_t) * (1 + ordered_device_ids.size()));
+    payload_.reserve(1 + sizeof(std::uint32_t) + sizeof(std::int64_t) * (1 + ordered_device_ids.size()));
     payload_.push_back(static_cast<std::uint8_t>(MessageType::News));
     append_u32_be(payload_, frequency_hz);
-    append_u64_be(payload_, monitor_device_id);
-    for (std::uint64_t device_id : ordered_device_ids) {
-      append_u64_be(payload_, device_id);
+    append_i64_be(payload_, monitor_device_id);
+    for (std::int64_t device_id : ordered_device_ids) {
+      append_i64_be(payload_, device_id);
     }
     return true;
   }
 
   // User-wide Wakeup layout:
-  //   [type][scope = User][user ID: u64]
-  bool compose_user_wakeup(std::uint64_t user_id) {
+  //   [type][scope = User][user ID: i64]
+  bool compose_user_wakeup(std::int64_t user_id) {
     payload_.clear();
     if (user_id == 0) {
       return false;
     }
 
-    payload_.reserve(2 + sizeof(std::uint64_t));
+    payload_.reserve(2 + sizeof(std::int64_t));
     payload_.push_back(static_cast<std::uint8_t>(MessageType::Wakeup));
     payload_.push_back(static_cast<std::uint8_t>(WakeupTarget::User));
-    append_u64_be(payload_, user_id);
+    append_i64_be(payload_, user_id);
     return true;
   }
 
   // Device-targeted Wakeup layout:
-  //   [type][scope = Devices][device IDs: u64...]
+  //   [type][scope = Devices][device IDs: i64...]
   // The payload length determines the number of IDs; no count field is needed.
   bool compose_device_wakeup(
-    const std::vector<std::uint64_t> &device_ids) {
+    const std::vector<std::int64_t> &device_ids) {
     payload_.clear();
     if (device_ids.empty() || !valid_device_ids(device_ids, 0)) {
       return false;
     }
 
-    payload_.reserve(2 + sizeof(std::uint64_t) * device_ids.size());
+    payload_.reserve(2 + sizeof(std::int64_t) * device_ids.size());
     payload_.push_back(static_cast<std::uint8_t>(MessageType::Wakeup));
     payload_.push_back(static_cast<std::uint8_t>(WakeupTarget::Devices));
-    for (std::uint64_t device_id : device_ids) {
-      append_u64_be(payload_, device_id);
+    for (std::int64_t device_id : device_ids) {
+      append_i64_be(payload_, device_id);
     }
     return true;
   }
@@ -507,18 +524,21 @@ private:
     }
   }
 
-  static void append_u64_be(std::vector<std::uint8_t> &out,
-                            std::uint64_t value) {
+  static void append_i64_be(std::vector<std::uint8_t> &out,
+                            std::int64_t value) {
+    // Convert to unsigned to emit the signed value's 64-bit two's-complement
+    // representation without shifting a negative signed integer.
+    const std::uint64_t bits = static_cast<std::uint64_t>(value);
     for (int shift = 56; shift >= 0; shift -= 8) {
-      out.push_back(static_cast<std::uint8_t>(value >> shift));
+      out.push_back(static_cast<std::uint8_t>(bits >> shift));
     }
   }
 
   static bool valid_device_ids(
-    const std::vector<std::uint64_t> &device_ids,
-    std::uint64_t excluded_id) {
+    const std::vector<std::int64_t> &device_ids,
+    std::int64_t excluded_id) {
     for (std::size_t i = 0; i < device_ids.size(); ++i) {
-      const std::uint64_t id = device_ids[i];
+      const std::int64_t id = device_ids[i];
       if (id == 0 || id == excluded_id || std::find(device_ids.begin(), device_ids.begin() + i, id) != device_ids.begin() + i) {
         return false;
       }
@@ -650,20 +670,54 @@ static bool parse_protocol(const char *raw, Protocol &out) {
   return true;
 }
 
-// Fetch active users, ordered by database id; a user is identified in memory by
-// its index in `out`. `uuid_to_index` maps auth uuid -> that index, which is
-// needed to join devices.owner_id (a uuid) back to its user.
+static bool parse_database_id(const std::string &raw, std::int64_t &id) {
+  if (raw.empty()) {
+    return false;
+  }
+  const std::size_t first_digit = raw[0] == '-' ? 1 : 0;
+  if (first_digit == raw.size()) {
+    return false;
+  }
+  for (std::size_t i = first_digit; i < raw.size(); ++i) {
+    if (!std::isdigit(static_cast<unsigned char>(raw[i]))) {
+      return false;
+    }
+  }
+  errno = 0;
+  char *end = nullptr;
+  const long long parsed = std::strtoll(raw.c_str(), &end, 10);
+  if (errno == ERANGE || end == raw.c_str() || *end != '\0' || parsed == 0) {
+    return false;
+  }
+  id = static_cast<std::int64_t>(parsed);
+  return true;
+}
+
+// UUID is used only to associate each device with its owner. The index is a
+// local lookup shortcut; IDs remain the identities used by messages.
 bool fetch_users(SupabaseClient &sb, std::vector<User> &out,
                  std::map<std::string, std::size_t> &uuid_to_index) {
   out.clear();
   uuid_to_index.clear();
 
   bool ok = supabase_get_csv(
-    sb, "users", "select=uuid,name&active=eq.true&order=id",
+    sb, "users", "select=id,uuid,name&active=eq.true&order=id",
     [&](const CsvParser &row) {
       User u;
+      std::int64_t user_id = 0;
+      if (!parse_database_id(row.get("id"), user_id)) {
+        Log::warn("Skipping user with invalid id");
+        return;
+      }
+      u.set_id(user_id);
       u.set_name(row.get("name"));
-      uuid_to_index[row.get("uuid")] = out.size();
+      const std::string uuid = row.get("uuid");
+      if (uuid.empty()) {
+        Log::warn("Skipping user %lld with missing uuid",
+                  static_cast<long long>(u.id()));
+        return;
+      }
+      uuid_to_index[uuid] = out.size();
       out.push_back(std::move(u));
     });
   if (!ok) {
@@ -678,7 +732,7 @@ bool fetch_devices(SupabaseClient &sb, std::vector<User> &us,
   std::size_t count = 0;
 
   bool ok = supabase_get_csv(
-    sb, "devices", "select=owner_id,protocol,name&order=id",
+    sb, "devices", "select=id,owner_id,protocol,name&order=id",
     [&](const CsvParser &row) {
       auto it = uuid_to_index.find(row.get("owner_id"));
       if (it == uuid_to_index.end()) {
@@ -686,14 +740,22 @@ bool fetch_devices(SupabaseClient &sb, std::vector<User> &us,
       }
       User &owner = us[it->second];
 
+      std::int64_t device_id = 0;
+      if (!parse_database_id(row.get("id"), device_id)) {
+        Log::warn("Skipping device '%s' with invalid id", row.get("name").c_str());
+        return;
+      }
+
       Protocol proto;
       if (!parse_protocol(row.get("protocol").c_str(), proto)) {
-        Log::warn("Skipping device '%s' of user %u: unknown protocol",
-                  row.get("name").c_str(), (unsigned)it->second);
+        Log::warn("Skipping device '%s' of user %lld: unknown protocol",
+                  row.get("name").c_str(),
+                  static_cast<long long>(owner.id()));
         return;
       }
 
       Device d;
+      d.set_id(device_id);
       d.set_name(row.get("name"));
       d.set_protocol(proto);
       owner.devices().push_back(std::move(d));
@@ -720,7 +782,8 @@ bool load_from_supabase() {
   users = std::move(fresh);
 
   for (std::size_t i = 0; i < users.size(); ++i) {
-    Log::info("User %u (%s): %u device(s)", (unsigned)i,
+    Log::info("User %lld (%s): %u device(s)",
+              static_cast<long long>(users[i].id()),
               users[i].name().c_str(), (unsigned)users[i].devices().size());
   }
   return true;
