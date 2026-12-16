@@ -103,7 +103,6 @@ struct InterfaceHardwareConfig {
   int baud;
 };
 
-// Fields: name, CS, IRQ, RST, BUSY, baud.
 // NOTE: pin numbers are placeholders; adjust them to your wiring.
 constexpr InterfaceHardwareConfig INTERFACE_HARDWARE_CONFIGS[] = {
   { "radio_a", 21, 22, 25, 26, 57600 },
@@ -217,7 +216,6 @@ enum class Health {
   Down,
 };
 
-// Counts consecutive failures; the health is derived from the count.
 class Status {
 public:
   void failed() {
@@ -366,7 +364,6 @@ public:
     software_config_ = software_config;
   }
 
-  // Constant physical connections.
   const InterfaceHardwareConfig &hardware_config() const {
     return hardware_config_;
   }
