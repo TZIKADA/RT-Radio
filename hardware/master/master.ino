@@ -1,32 +1,46 @@
-// ==========
+// ===========
 // File layout
-// ==========
-//   1. Imports
-//   2. Configuration        all tunable constants
-//   3. Logging              Log
-//   4. Timing               Timer
-//   5. Status               Health, Status
-//   6. Data model           Protocol, Device, User
-//   7. LoRa interface       Interface
-//   8. Messages             MessageType, WakeupTarget, Message
-//   9. Utility functions    scale_duration_for_sf
-//  10. Global state
-//  11. Initialization       init_interfaces
-//  12. Supabase access      supabase_get_json
-//  13. Data loading         parse_protocol, fetch_users, fetch_devices,
-//                           load_from_supabase
-//  14. Tasks                communication_task, data_control_task, start_tasks
-//  15. Arduino entry points setup, loop
+// ===========
+//   Part A  Setup
+//             1. Imports
+//             2. Configuration         all tunable constants
+//   Part B  Core utilities
+//             3. Logging               Log
+//             4. Timing                Timer
+//             5. Health tracking       Health, Status
+//   Part C  Data model
+//             6. Users and devices     Protocol, Device, User
+//   Part D  LoRa radio
+//             7. Interface             Interface
+//             8. Messages              MessageType, WakeupTarget, Message
+//             9. Airtime scaling       scale_duration_for_sf
+//   Part E  Runtime state
+//            10. Global state
+//            11. Initialization        init_interfaces
+//   Part F  Backend (Supabase)
+//            12. Supabase access       supabase_get_json
+//            13. Data loading          parse_protocol, fetch_users,
+//                                      fetch_devices, load_from_supabase
+//   Part G  Execution
+//            14. Tasks                 communication_task, data_control_task,
+//                                      start_tasks
+//            15. Arduino entry points  setup, loop
 //
 // NOTE: every class/struct is defined before the free-function sections below.
 // The Arduino preprocessor inserts auto-generated function prototypes before
-// the first function, so a type defined after it can't be used in a signature.
+// the first function (scale_duration_for_sf), so a type defined after it can't
+// be used in a signature. Keep all types in Parts A to D, above that function.
+
+// ----------------------------------------------------------------------------
+// Part A: Setup
+// ----------------------------------------------------------------------------
 
 // =======
 // Imports
 // =======
 #include <ArduinoJson.h>  // ArduinoJson 7
 #include <HTTPClient.h>
+#include <RadioLib.h>  // RadioLib >= 7.7.0 (ConfigLoRa_t)
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 
@@ -73,32 +87,50 @@ constexpr const char *SUPABASE_AUTH_TOKEN = "";
 constexpr unsigned long HTTP_TIMEOUT_MS = 10000;
 constexpr int SSL_HANDSHAKE_TIMEOUT_S = 5;
 
-// --- LoRa interfaces (manually configured, never fetched from the database) ---
+// --- LoRa interfaces ---
 // Every interface handles every protocol. Add, remove or edit entries in
-// INTERFACE_CONFIGS; everything else sizes itself from it.
-struct InterfaceConfig {
+// INTERFACE_HARDWARE_CONFIGS and INTERFACE_SOFTWARE_CONFIGS (same order, same length);
+// everything else sizes itself from them.
+
+// Constant physical connections, manually configured, never fetched from the
+// database and never changed at runtime.
+struct InterfaceHardwareConfig {
   const char *name;
   int pin_cs;
   int pin_irq;
   int pin_rst;
   int pin_busy;
-  double freq_mhz;
   int baud;
-  int spreading_factor;
 };
 
-// Fields: name, CS, IRQ, RST, BUSY, freq MHz, baud, spreading factor.
-// NOTE: pin numbers and radio parameters below are placeholders.
-constexpr InterfaceConfig INTERFACE_CONFIGS[] = {
-  { "lora0", 5, 4, 14, 13, 915.0, 9600, 7 },
-  { "lora1", 15, 16, 17, 18, 915.0, 9600, 9 },
+// NOTE: pin numbers are placeholders; adjust them to your wiring.
+constexpr InterfaceHardwareConfig INTERFACE_HARDWARE_CONFIGS[] = {
+  { "radio_a", 21, 22, 25, 26, 57600 },
+  { "radio_b", 27, 32, 33, 35, 57600 },
 };
 constexpr std::size_t INTERFACE_COUNT =
-  sizeof(INTERFACE_CONFIGS) / sizeof(INTERFACE_CONFIGS[0]);
+  sizeof(INTERFACE_HARDWARE_CONFIGS) / sizeof(INTERFACE_HARDWARE_CONFIGS[0]);
 
+// Dynamic LoRa configuration, aliased from RadioLib's ConfigLoRa_t. Each
+// Interface starts from the defaults below and may be reconfigured at runtime.
+using InterfaceSoftwareConfig = ConfigLoRa_t;
+
+// Fields (in ConfigLoRa_t member order): freq MHz, bandwidth kHz, SF, coding rate (5 = 4/5), sync word,
+// power dBm, preamble symbols.
+// NOTE: radio parameters are placeholders; adjust them to your region and
+// regulations.
+const InterfaceSoftwareConfig INTERFACE_SOFTWARE_CONFIGS[] = {
+  { 868.1f, 125.0f, 7, 5, RADIOLIB_LORA_SYNC_WORD_PRIVATE, 14, 8 },
+  { 868.3f, 125.0f, 9, 5, RADIOLIB_LORA_SYNC_WORD_PRIVATE, 14, 8 },
+};
+static_assert(sizeof(INTERFACE_SOFTWARE_CONFIGS) / sizeof(INTERFACE_SOFTWARE_CONFIGS[0])
+                == INTERFACE_COUNT,
+              "INTERFACE_SOFTWARE_CONFIGS must have one entry per INTERFACE_HARDWARE_CONFIGS entry");
+
+// --- Messaging ---
 constexpr std::chrono::milliseconds MSG_TIMEOUT{ 5000 };
 
-// --- Status ---
+// --- Health tracking ---
 constexpr unsigned int MAX_FAILED_COUNT = 3;                      // consecutive failures before Down
 constexpr std::chrono::milliseconds DOWN_RETRY_TIMEOUT{ 60000 };  // wait before re-probing a Down device
 
@@ -113,6 +145,10 @@ constexpr unsigned int DATA_TASK_STACK_BYTES = 4096;
 constexpr UBaseType_t DATA_TASK_PRIORITY = 1;
 constexpr BaseType_t DATA_TASK_CORE = tskNO_AFFINITY;
 constexpr unsigned int DATA_LOOP_DELAY_MS = 10;
+
+// ----------------------------------------------------------------------------
+// Part B: Core utilities
+// ----------------------------------------------------------------------------
 
 // =======
 // Logging
@@ -172,15 +208,14 @@ private:
   std::chrono::steady_clock::time_point start_time_{};
 };
 
-// ======
-// Status
-// ======
+// ===============
+// Health tracking
+// ===============
 enum class Health {
   Up,
   Down,
 };
 
-// Counts consecutive failures; the health is derived from the count.
 class Status {
 public:
   void failed() {
@@ -203,9 +238,13 @@ private:
   unsigned int failed_count_ = 0;
 };
 
-// ==========
-// Data model
-// ==========
+// ----------------------------------------------------------------------------
+// Part C: Data model
+// ----------------------------------------------------------------------------
+
+// =================
+// Users and devices
+// =================
 // Users and devices keep their API IDs; vector indices are local lookup
 // shortcuts only.
 enum class Protocol {
@@ -310,17 +349,35 @@ private:
   Timer timer_{};
 };
 
-// ==============
-// LoRa interface
-// ==============
+// ----------------------------------------------------------------------------
+// Part D: LoRa radio
+// ----------------------------------------------------------------------------
+
+// =========
+// Interface
+// =========
 class Interface {
 public:
-  void configure(const InterfaceConfig &config) {
-    config_ = config;
+  void configure(const InterfaceHardwareConfig &hardware_config,
+                 const InterfaceSoftwareConfig &software_config) {
+    hardware_config_ = hardware_config;
+    software_config_ = software_config;
   }
 
-  const InterfaceConfig &config() const {
-    return config_;
+  const InterfaceHardwareConfig &hardware_config() const {
+    return hardware_config_;
+  }
+
+  // Dynamic LoRa configuration (RadioLib). Changing it here does not touch the
+  // radio; apply it afterwards with the radio's begin(const ConfigLoRa_t &).
+  const InterfaceSoftwareConfig &software_config() const {
+    return software_config_;
+  }
+  void set_software_config(const InterfaceSoftwareConfig &software_config) {
+    software_config_ = software_config;
+  }
+  int spreading_factor() const {
+    return software_config_.spreadingFactor;
   }
 
   // Indices into the global `users` vector; assigned at runtime, not config.
@@ -367,12 +424,13 @@ public:
       return false;
     }
     Log::warn("%s: message timed out (%ld ms elapsed, limit %ld ms)",
-              config_.name, (long)elapsed.count(), (long)MSG_TIMEOUT.count());
+              hardware_config_.name, (long)elapsed.count(), (long)MSG_TIMEOUT.count());
     return true;
   }
 
 private:
-  InterfaceConfig config_{};
+  InterfaceHardwareConfig hardware_config_{};
+  InterfaceSoftwareConfig software_config_{};
   std::vector<std::size_t> assigned_users_{};
   Timer timer_{};
   Status status_{};
@@ -493,9 +551,9 @@ private:
   std::vector<unsigned char> payload_{};
 };
 
-// =================
-// Utility functions
-// =================
+// ===============
+// Airtime scaling
+// ===============
 std::chrono::milliseconds scale_duration_for_sf(
   std::chrono::milliseconds duration, int source_sf, int target_sf) {
   // Approximation: each SF step roughly doubles airtime when other radio
@@ -506,6 +564,10 @@ std::chrono::milliseconds scale_duration_for_sf(
     static_cast<std::chrono::milliseconds::rep>(std::llround(scaled_ms))
   };
 }
+
+// ----------------------------------------------------------------------------
+// Part E: Runtime state
+// ----------------------------------------------------------------------------
 
 // ============
 // Global state
@@ -519,9 +581,13 @@ std::vector<User> users;
 // ==============
 void init_interfaces() {
   for (std::size_t i = 0; i < INTERFACE_COUNT; ++i) {
-    interfaces[i].configure(INTERFACE_CONFIGS[i]);
+    interfaces[i].configure(INTERFACE_HARDWARE_CONFIGS[i], INTERFACE_SOFTWARE_CONFIGS[i]);
   }
 }
+
+// ----------------------------------------------------------------------------
+// Part F: Backend (Supabase)
+// ----------------------------------------------------------------------------
 
 // ===============
 // Supabase access
@@ -707,6 +773,10 @@ bool load_from_supabase() {
   return true;
 }
 
+// ----------------------------------------------------------------------------
+// Part G: Execution
+// ----------------------------------------------------------------------------
+
 // =====
 // Tasks
 // =====
@@ -749,7 +819,8 @@ void setup() {
 
   init_interfaces();
   Log::info("Configured %u LoRa interface(s)", (unsigned)INTERFACE_COUNT);
-  // TODO: initialise each radio here using interfaces[i].config() pins/params.
+  // TODO: initialise each radio here using interfaces[i].hardware_config() pins and
+  // interfaces[i].software_config() parameters.
 
   Log::info("Connecting to Wi-Fi...");
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
