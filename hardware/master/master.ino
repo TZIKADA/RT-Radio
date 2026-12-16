@@ -75,23 +75,22 @@ constexpr const char *SUPABASE_AUTH_TOKEN = "";
 constexpr unsigned long HTTP_TIMEOUT_MS = 10000;
 constexpr int SSL_HANDSHAKE_TIMEOUT_S = 5;
 
-// --- LoRa radio profile ---
-// Private LoRa link using the Israel AS923-4 channel plan.
-// RadioLib ConfigLoRa_t expects frequency and bandwidth as integer Hz values.
-// This is a private LoRa profile, not a complete LoRaWAN implementation.
-const ConfigLoRa_t LORA_RADIO_CONFIG = {
-  917300000UL,  // 917.3 MHz: first AS923-4 channel
-  125000UL,     // 125 kHz bandwidth
-  9,            // spreading factor
-  7,            // coding rate 4/7
-  RADIOLIB_LORA_SYNC_WORD_PRIVATE,
-  10,  // output power: 10 dBm
-  8    // preamble: 8 symbols
+// --- LoRa radio profiles ---
+// Three private LoRa links using channels from the Israel AS923-4 plan.
+// RadioLib ConfigLoRa_t stores frequency and bandwidth as integer Hz values.
+// The RF settings are intentionally the same; each radio has its own channel.
+// This is a private LoRa link, not a complete LoRaWAN implementation.
+const ConfigLoRa_t LORA_RADIO_CONFIGS[] = {
+  { 917300000UL, 125000UL, 9, 7, RADIOLIB_LORA_SYNC_WORD_PRIVATE, 10, 8 },  // lora0: 917.3 MHz
+  { 917500000UL, 125000UL, 9, 7, RADIOLIB_LORA_SYNC_WORD_PRIVATE, 10, 8 },  // lora1: 917.5 MHz
+  { 917700000UL, 125000UL, 9, 7, RADIOLIB_LORA_SYNC_WORD_PRIVATE, 10, 8 },  // lora2: 917.7 MHz
 };
+constexpr std::size_t LORA_RADIO_CONFIG_COUNT =
+  sizeof(LORA_RADIO_CONFIGS) / sizeof(LORA_RADIO_CONFIGS[0]);
 
 // --- LoRa interfaces (manually configured, never fetched from the database) ---
-// All interfaces use the same RF profile above. Only the physical pin mapping
-// differs between interfaces. Use -1 for an unused pin.
+// Each interface selects one RF profile and has its own SX1276 control pins.
+// Use -1 for an unused pin.
 //   irq:  DIO0 on SX1276
 //   gpio: DIO1 on SX1276
 struct InterfaceConfig {
@@ -100,16 +99,21 @@ struct InterfaceConfig {
   int pin_irq;
   int pin_rst;
   int pin_gpio;
+  std::size_t radio_config_index;
 };
 
-// Fields: name, CS, IRQ (DIO0), RST, GPIO (DIO1).
-// Pin numbers are board-specific and should match the actual wiring.
+// Fields: name, CS, IRQ (DIO0), RST, GPIO (DIO1), RF profile index.
+// Pin numbers are board-specific and must match the actual wiring. The lora2
+// pins are placeholders; replace them with the pins used by your third module.
 constexpr InterfaceConfig INTERFACE_CONFIGS[] = {
-  { "lora0", 5, 4, 14, 13 },
-  { "lora1", 15, 16, 17, 18 },
+  { "lora0", 5, 4, 14, 13, 0 },
+  { "lora1", 15, 16, 17, 18, 1 },
+  { "lora2", 25, 26, 27, 32, 2 },
 };
 constexpr std::size_t INTERFACE_COUNT =
   sizeof(INTERFACE_CONFIGS) / sizeof(INTERFACE_CONFIGS[0]);
+static_assert(INTERFACE_COUNT == LORA_RADIO_CONFIG_COUNT,
+              "Each LoRa interface must have one radio configuration");
 
 constexpr std::chrono::milliseconds MSG_TIMEOUT{ 5000 };
 
@@ -554,7 +558,9 @@ bool init_radio(Interface &iface) {
 
   SX1276 *radio = new SX1276(module);
 
-  const int16_t result = radio->begin(LORA_RADIO_CONFIG);
+  const ConfigLoRa_t &radio_config =
+    LORA_RADIO_CONFIGS[c.radio_config_index];
+  const int16_t result = radio->begin(radio_config);
 
   if (result != RADIOLIB_ERR_NONE) {
     Log::error("%s: radio init failed (RadioLib error %d)", c.name, (int)result);
