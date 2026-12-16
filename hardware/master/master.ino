@@ -87,8 +87,7 @@ constexpr int SSL_HANDSHAKE_TIMEOUT_S = 5;
 
 // --- LoRa interfaces ---
 // Every interface handles every protocol. Add, remove or edit entries in
-// INTERFACE_HARDWARE_CONFIGS and INTERFACE_SOFTWARE_CONFIGS (same order, same length);
-// everything else sizes itself from them.
+// INTERFACE_HARDWARE_CONFIGS; everything else sizes itself from it.
 
 // Constant physical connections, manually configured, never fetched from the
 // database and never changed at runtime.
@@ -111,8 +110,8 @@ constexpr std::size_t INTERFACE_COUNT =
 
 using InterfaceSoftwareConfig = ConfigLoRa_t;
 
-// Default software config, copied into every Interface when it is created. The
-// frequency is not set here: it comes from the override (see below).
+// Software config shared globally by every interface. The frequency is not set
+// here: it comes from each Interface's runtime override.
 // Fields (in ConfigLoRa_t member order): freq MHz, bandwidth kHz, SF, coding
 // rate (5 = 4/5), sync word, power dBm, preamble symbols.
 // NOTE: radio parameters are placeholders; adjust them to your region and
@@ -120,31 +119,6 @@ using InterfaceSoftwareConfig = ConfigLoRa_t;
 constexpr InterfaceSoftwareConfig SHARED_INTERFACE_SOFTWARE_CONFIG = {
   0.0f, 125.0f, 7, 5, RADIOLIB_LORA_SYNC_WORD_PRIVATE, 14, 8
 };
-
-// Runtime mask applied on top of an Interface's software config whenever it is
-// read. Every field is zero when unset, which leaves the config's own value
-// untouched. (ConfigLoRa_t can't serve as the mask: its defaults are non-zero
-// and 0 is a valid power.) To make another setting overridable, add a field
-// here and apply it in apply_to().
-struct InterfaceSoftwareOverride {
-  float frequency_mhz = 0.0f;  // RadioLib's ConfigLoRa_t frequency is in MHz
-
-  void apply_to(InterfaceSoftwareConfig &config) const {
-    if (frequency_mhz != 0.0f) {
-      config.frequency = frequency_mhz;
-    }
-  }
-};
-
-// Default overrides, copied into every Interface when it is created, one entry
-// per interface in the same order as INTERFACE_HARDWARE_CONFIGS.
-constexpr InterfaceSoftwareOverride INTERFACE_SOFTWARE_CONFIGS[] = {
-  {},
-  {},
-};
-static_assert(sizeof(INTERFACE_SOFTWARE_CONFIGS) / sizeof(INTERFACE_SOFTWARE_CONFIGS[0])
-                == INTERFACE_COUNT,
-              "INTERFACE_SOFTWARE_CONFIGS must have one entry per INTERFACE_HARDWARE_CONFIGS entry");
 
 // --- Messaging ---
 constexpr std::chrono::milliseconds MSG_TIMEOUT{ 5000 };
@@ -377,25 +351,37 @@ private:
 // =========
 class Interface {
 public:
-  explicit Interface(std::size_t index)
-    : hardware_config_(INTERFACE_HARDWARE_CONFIGS[index]),
-      software_config_(SHARED_INTERFACE_SOFTWARE_CONFIG),
-      software_override_(INTERFACE_SOFTWARE_CONFIGS[index]) {}
+  // Runtime mask applied on top of the shared software config whenever it is
+  // read. Every field is zero when unset, which leaves the shared value
+  // untouched. (ConfigLoRa_t can't serve as the mask: its defaults are non-zero
+  // and 0 is a valid power.) To make another setting overridable, add a field
+  // here and apply it in apply_to().
+  struct SoftwareOverride {
+    float frequency_mhz = 0.0f;  // RadioLib's ConfigLoRa_t frequency is in MHz
+
+    void apply_to(InterfaceSoftwareConfig &config) const {
+        config.frequency = frequency_mhz;
+    }
+  };
+
+  void configure(const InterfaceHardwareConfig &hardware_config) {
+    hardware_config_ = hardware_config;
+  }
 
   const InterfaceHardwareConfig &hardware_config() const {
     return hardware_config_;
   }
 
-  InterfaceSoftwareOverride &software_override() {
+  SoftwareOverride &software_override() {
     return software_override_;
   }
-  const InterfaceSoftwareOverride &software_override() const {
+  const SoftwareOverride &software_override() const {
     return software_override_;
   }
 
-  // The software config with the current override applied.
+  // The shared software config with the current override applied.
   InterfaceSoftwareConfig software_config() const {
-    InterfaceSoftwareConfig config = software_config_;
+    InterfaceSoftwareConfig config = SHARED_INTERFACE_SOFTWARE_CONFIG;
     software_override_.apply_to(config);
     return config;
   }
@@ -449,9 +435,8 @@ public:
   }
 
 private:
-  const InterfaceHardwareConfig hardware_config_;
-  const InterfaceSoftwareConfig software_config_;
-  InterfaceSoftwareOverride software_override_;
+  InterfaceHardwareConfig hardware_config_{};
+  SoftwareOverride software_override_{};
   std::vector<std::size_t> assigned_users_{};
   Timer timer_{};
   Status status_{};
@@ -580,16 +565,15 @@ private:
 // Global state
 // ============
 WiFiClientSecure ssl_client;
-std::vector<Interface> interfaces;
+Interface interfaces[INTERFACE_COUNT];
 std::vector<User> users;
 
 // ==============
 // Initialization
 // ==============
 void init_interfaces() {
-  interfaces.reserve(INTERFACE_COUNT);
   for (std::size_t i = 0; i < INTERFACE_COUNT; ++i) {
-    interfaces.emplace_back(i);
+    interfaces[i].configure(INTERFACE_HARDWARE_CONFIGS[i]);
   }
 }
 
