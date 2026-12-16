@@ -81,10 +81,16 @@ constexpr int SSL_HANDSHAKE_TIMEOUT_S = 5;
 // Fields map to RadioLib: Module(cs, irq, rst, gpio) and
 // begin(freq, bw, sf, cr, syncWord, power, preambleLength). Use -1 for an
 // unused pin.
-//   irq:  DIO0
-//   gpio: DIO1
+//   irq:  DIO0 on SX127x, DIO1 on SX126x
+//   gpio: DIO1 on SX127x, BUSY on SX126x
+enum class Chip {
+  SX1262,
+  SX1276,
+};
+
 struct InterfaceConfig {
   const char *name;
+  Chip chip;
   int pin_cs;
   int pin_irq;
   int pin_rst;
@@ -98,13 +104,12 @@ struct InterfaceConfig {
   uint16_t preamble_length;
 };
 
-// Fields: name, CS, IRQ (DIO0), RST, GPIO (DIO1), freq MHz, bandwidth
-// kHz, spreading factor, coding rate, sync word, power dBm, preamble length.
-// All interfaces use SX1276. NOTE: pin numbers and radio parameters below
-// are placeholders; set them to match your actual wiring and radio settings.
+// Fields: name, chip, CS, IRQ, RST, GPIO, freq MHz, bandwidth kHz, spreading
+// factor, coding rate, sync word, power dBm, preamble length.
+// NOTE: pin numbers and radio parameters below are placeholders.
 constexpr InterfaceConfig INTERFACE_CONFIGS[] = {
-  { "lora0", 5, 4, 14, 13, 915.0f, 125.0f, 7, 5, 0x12, 14, 8 },
-  { "lora1", 15, 16, 17, 18, 915.0f, 125.0f, 9, 5, 0x12, 14, 8 },
+  { "lora0", Chip::SX1262, 5, 4, 14, 13, 915.0f, 125.0f, 7, 5, 0x12, 14, 8 },
+  { "lora1", Chip::SX1276, 15, 16, 17, 18, 915.0f, 125.0f, 9, 5, 0x12, 14, 8 },
 };
 constexpr std::size_t INTERFACE_COUNT =
   sizeof(INTERFACE_CONFIGS) / sizeof(INTERFACE_CONFIGS[0]);
@@ -550,10 +555,28 @@ bool init_radio(Interface &iface) {
   // Radios live for the whole program, so they are never freed.
   Module *module = new Module(c.pin_cs, c.pin_irq, c.pin_rst, c.pin_gpio);
 
-  SX1276 *radio = new SX1276(module);
-  const int16_t result = radio->begin(
-    c.freq_mhz, c.bandwidth_khz, c.spreading_factor, c.coding_rate,
-    c.sync_word, c.power_dbm, c.preamble_length);
+  PhysicalLayer *radio = nullptr;
+  int16_t result = RADIOLIB_ERR_NONE;
+  switch (c.chip) {
+    case Chip::SX1262:
+      {
+        SX1262 *sx = new SX1262(module);
+        result = sx->begin(c.freq_mhz, c.bandwidth_khz, c.spreading_factor,
+                           c.coding_rate, c.sync_word, c.power_dbm,
+                           c.preamble_length);
+        radio = sx;
+        break;
+      }
+    case Chip::SX1276:
+      {
+        SX1276 *sx = new SX1276(module);
+        result = sx->begin(c.freq_mhz, c.bandwidth_khz, c.spreading_factor,
+                           c.coding_rate, c.sync_word, c.power_dbm,
+                           c.preamble_length);
+        radio = sx;
+        break;
+      }
+  }
 
   if (result != RADIOLIB_ERR_NONE) {
     Log::error("%s: radio init failed (RadioLib error %d)", c.name, (int)result);
