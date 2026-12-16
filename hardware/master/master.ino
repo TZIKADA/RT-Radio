@@ -117,7 +117,12 @@ using InterfaceSoftwareConfig = ConfigLoRa_t;
 // NOTE: radio parameters are placeholders; adjust them to your region and
 // regulations.
 constexpr InterfaceSoftwareConfig SHARED_INTERFACE_SOFTWARE_CONFIG = {
-  0.0f, 125.0f, 7, 5, RADIOLIB_LORA_SYNC_WORD_PRIVATE, 14, 8
+  .bandwidth = 125000,
+  .spreadingFactor = 7,
+  .codingRate = 5,
+  .syncWord = RADIOLIB_LORA_SYNC_WORD_PRIVATE,
+  .power = 14,
+  .preambleLength = 8,
 };
 
 // --- Messaging ---
@@ -357,10 +362,10 @@ public:
   // and 0 is a valid power.) To make another setting overridable, add a field
   // here and apply it in apply_to().
   struct SoftwareOverride {
-    float frequency_mhz = 0.0f;  // RadioLib's ConfigLoRa_t frequency is in MHz
+    uint32_t frequency_hz = 0;  // RadioLib's ConfigLoRa_t frequency is in Hz
 
     void apply_to(InterfaceSoftwareConfig &config) const {
-        config.frequency = frequency_mhz;
+      config.frequency = frequency_hz;
     }
   };
 
