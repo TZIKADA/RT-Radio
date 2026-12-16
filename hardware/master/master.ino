@@ -36,6 +36,7 @@
 #include <cmath>
 #include <cstdarg>
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <map>
 #include <string>
@@ -76,22 +77,32 @@ constexpr int SSL_HANDSHAKE_TIMEOUT_S = 5;
 // --- LoRa interfaces (manually configured, never fetched from the database) ---
 // Every interface handles every protocol. Add, remove or edit entries in
 // INTERFACE_CONFIGS; everything else sizes itself from it.
+// Fields map to RadioLib: Module(cs, irq, rst, gpio) and
+// begin(freq, bw, sf, cr, syncWord, power, preambleLength). Use -1 for an
+// unused pin.
+//   irq:  DIO0 on SX127x, DIO1 on SX126x
+//   gpio: DIO1 on SX127x, BUSY on SX126x
 struct InterfaceConfig {
   const char *name;
   int pin_cs;
   int pin_irq;
   int pin_rst;
-  int pin_busy;
-  double freq_mhz;
-  int baud;
-  int spreading_factor;
+  int pin_gpio;
+  float freq_mhz;
+  float bandwidth_khz;
+  uint8_t spreading_factor;
+  uint8_t coding_rate;  // denominator of 4/x, 5 to 8
+  uint8_t sync_word;
+  int8_t power_dbm;
+  uint16_t preamble_length;
 };
 
-// Fields: name, CS, IRQ, RST, BUSY, freq MHz, baud, spreading factor.
+// Fields: name, CS, IRQ, RST, GPIO, freq MHz, bandwidth kHz, spreading
+// factor, coding rate, sync word, power dBm, preamble length.
 // NOTE: pin numbers and radio parameters below are placeholders.
 constexpr InterfaceConfig INTERFACE_CONFIGS[] = {
-  { "lora0", 5, 4, 14, 13, 915.0, 9600, 7 },
-  { "lora1", 15, 16, 17, 18, 915.0, 9600, 9 },
+  { "lora0", 5, 4, 14, 13, 915.0f, 125.0f, 7, 5, 0x12, 14, 8 },
+  { "lora1", 15, 16, 17, 18, 915.0f, 125.0f, 9, 5, 0x12, 14, 8 },
 };
 constexpr std::size_t INTERFACE_COUNT =
   sizeof(INTERFACE_CONFIGS) / sizeof(INTERFACE_CONFIGS[0]);
