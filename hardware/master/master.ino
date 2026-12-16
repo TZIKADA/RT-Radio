@@ -4,17 +4,18 @@
 //   1. Imports
 //   2. Configuration        all tunable constants
 //   3. Logging              Log
-//   4. Data model           Protocol, Device, User
-//   5. LoRa interface       Interface
-//   6. Messages             MessageType, WakeupTarget, Message
-//   7. Utility functions    scale_duration_for_sf
-//   8. Global state
-//   9. Initialization       init_interfaces
-//  10. Supabase access      supabase_get_json
-//  11. Data loading         parse_protocol, fetch_users, fetch_devices,
+//   4. Timing               Timer
+//   5. Data model           Protocol, Device, User
+//   6. LoRa interface       Interface
+//   7. Messages             MessageType, WakeupTarget, Message
+//   8. Utility functions    scale_duration_for_sf
+//   9. Global state
+//  10. Initialization       init_interfaces
+//  11. Supabase access      supabase_get_json
+//  12. Data loading         parse_protocol, fetch_users, fetch_devices,
 //                           load_from_supabase
-//  12. Tasks                communication_task, data_control_task, start_tasks
-//  13. Arduino entry points setup, loop
+//  13. Tasks                communication_task, data_control_task, start_tasks
+//  14. Arduino entry points setup, loop
 //
 // NOTE: every class/struct is defined before the free-function sections below.
 // The Arduino preprocessor inserts auto-generated function prototypes before
@@ -146,6 +147,26 @@ private:
   }
 };
 
+// ======
+// Timing
+// ======
+// Uses the monotonic clock (immune to Wi-Fi/NTP clock jumps) and whole
+// milliseconds, which is ample resolution for LoRa air times.
+class Timer {
+public:
+  void start() {
+    start_time_ = std::chrono::steady_clock::now();
+  }
+
+  std::chrono::milliseconds duration() const {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::steady_clock::now() - start_time_);
+  }
+
+private:
+  std::chrono::steady_clock::time_point start_time_{};
+};
+
 // ==========
 // Data model
 // ==========
@@ -180,29 +201,18 @@ public:
     protocol_ = protocol;
   }
 
-  std::chrono::milliseconds load() const {
-    return load_;
+  Timer &timer() {
+    return timer_;
   }
-  void set_load(std::chrono::milliseconds d) {
-    load_ = d;
-  }
-
-  // Folds a newly measured message duration into the average:
-  //   avg = (avg * 3 + sample) / 4
-  // The first sample seeds the average directly so it isn't dragged toward 0.
-  void update_load(std::chrono::milliseconds sample) {
-    if (load_ == std::chrono::milliseconds::zero()) {
-      load_ = sample;
-    } else {
-      load_ = (load_ * 3 + sample) / 4;
-    }
+  const Timer &timer() const {
+    return timer_;
   }
 
 private:
   long long id_{};
   std::string name_{};
   Protocol protocol_{};
-  std::chrono::milliseconds load_{};
+  Timer timer_{};
 };
 
 class User {
@@ -228,25 +238,23 @@ public:
     return devices_;
   }
 
-  std::chrono::milliseconds load() const {
-    std::chrono::milliseconds total{ 0 };
-    for (const Device &device : devices_) {
-      total += device.load();
-    }
-    return total;
+  Timer &timer() {
+    return timer_;
+  }
+  const Timer &timer() const {
+    return timer_;
   }
 
 private:
   long long id_{};
   std::string name_{};
   std::vector<Device> devices_{};
+  Timer timer_{};
 };
 
 // ==============
 // LoRa interface
 // ==============
-// Message timing uses the monotonic clock (immune to Wi-Fi/NTP clock jumps)
-// and whole milliseconds, which is ample resolution for LoRa air times.
 class Interface {
 public:
   void configure(const InterfaceConfig &config) {
@@ -265,37 +273,17 @@ public:
     return assigned_users_;
   }
 
-  std::chrono::milliseconds load(
-    const std::vector<User> &all_users) const {
-    std::chrono::milliseconds total{ 0 };
-    for (std::size_t user_index : assigned_users_) {
-      if (user_index < all_users.size()) {
-        total += all_users[user_index].load();
-      }
-    }
-    return total;
+  Timer &timer() {
+    return timer_;
   }
-
-  std::chrono::steady_clock::time_point message_started_at() const {
-    return message_start_time_;
-  }
-
-  void message_start_time() {
-    message_start_time_ = std::chrono::steady_clock::now();
-  }
-
-  void message_end_time(Device &device) {
-    const auto now = std::chrono::steady_clock::now();
-    device.update_load(
-      std::chrono::duration_cast<std::chrono::milliseconds>(now - message_start_time_));
-    message_start_time_ = now;
+  const Timer &timer() const {
+    return timer_;
   }
 
   // Returns true (and logs a warning) if the current message has been in
   // flight longer than MSG_TIMEOUT. Stateless: logs on every call while over.
   bool message_timed_out() const {
-    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
-      std::chrono::steady_clock::now() - message_start_time_);
+    const auto elapsed = timer_.duration();
     if (elapsed <= MSG_TIMEOUT) {
       return false;
     }
@@ -307,7 +295,7 @@ public:
 private:
   InterfaceConfig config_{};
   std::vector<std::size_t> assigned_users_{};
-  std::chrono::steady_clock::time_point message_start_time_{};
+  Timer timer_{};
 };
 
 // ========
