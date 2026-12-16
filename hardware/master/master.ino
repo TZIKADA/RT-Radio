@@ -109,17 +109,38 @@ constexpr InterfaceHardwareConfig INTERFACE_HARDWARE_CONFIGS[] = {
 constexpr std::size_t INTERFACE_COUNT =
   sizeof(INTERFACE_HARDWARE_CONFIGS) / sizeof(INTERFACE_HARDWARE_CONFIGS[0]);
 
-// Dynamic LoRa configuration, aliased from RadioLib's ConfigLoRa_t. Each
-// Interface starts from the defaults below and may be reconfigured at runtime.
 using InterfaceSoftwareConfig = ConfigLoRa_t;
 
-// Fields (in ConfigLoRa_t member order): freq MHz, bandwidth kHz, SF, coding rate (5 = 4/5), sync word,
-// power dBm, preamble symbols.
+// Default software config, copied into every Interface when it is created. The
+// frequency is not set here: it comes from the override (see below).
+// Fields (in ConfigLoRa_t member order): freq MHz, bandwidth kHz, SF, coding
+// rate (5 = 4/5), sync word, power dBm, preamble symbols.
 // NOTE: radio parameters are placeholders; adjust them to your region and
 // regulations.
-const InterfaceSoftwareConfig INTERFACE_SOFTWARE_CONFIGS[] = {
-  { 868.1f, 125.0f, 7, 5, RADIOLIB_LORA_SYNC_WORD_PRIVATE, 14, 8 },
-  { 868.3f, 125.0f, 7, 5, RADIOLIB_LORA_SYNC_WORD_PRIVATE, 14, 8 },
+constexpr InterfaceSoftwareConfig SHARED_INTERFACE_SOFTWARE_CONFIG = {
+  0.0f, 125.0f, 7, 5, RADIOLIB_LORA_SYNC_WORD_PRIVATE, 14, 8
+};
+
+// Runtime mask applied on top of an Interface's software config whenever it is
+// read. Every field is zero when unset, which leaves the config's own value
+// untouched. (ConfigLoRa_t can't serve as the mask: its defaults are non-zero
+// and 0 is a valid power.) To make another setting overridable, add a field
+// here and apply it in apply_to().
+struct InterfaceSoftwareOverride {
+  float frequency_mhz = 0.0f;  // RadioLib's ConfigLoRa_t frequency is in MHz
+
+  void apply_to(InterfaceSoftwareConfig &config) const {
+    if (frequency_mhz != 0.0f) {
+      config.frequency = frequency_mhz;
+    }
+  }
+};
+
+// Default overrides, copied into every Interface when it is created, one entry
+// per interface in the same order as INTERFACE_HARDWARE_CONFIGS.
+constexpr InterfaceSoftwareOverride INTERFACE_SOFTWARE_CONFIGS[] = {
+  {},
+  {},
 };
 static_assert(sizeof(INTERFACE_SOFTWARE_CONFIGS) / sizeof(INTERFACE_SOFTWARE_CONFIGS[0])
                 == INTERFACE_COUNT,
@@ -356,23 +377,27 @@ private:
 // =========
 class Interface {
 public:
-  void configure(const InterfaceHardwareConfig &hardware_config,
-                 const InterfaceSoftwareConfig &software_config) {
-    hardware_config_ = hardware_config;
-    software_config_ = software_config;
-  }
+  explicit Interface(std::size_t index)
+    : hardware_config_(INTERFACE_HARDWARE_CONFIGS[index]),
+      software_config_(SHARED_INTERFACE_SOFTWARE_CONFIG),
+      software_override_(INTERFACE_SOFTWARE_CONFIGS[index]) {}
 
   const InterfaceHardwareConfig &hardware_config() const {
     return hardware_config_;
   }
 
-  // Dynamic LoRa configuration (RadioLib). Changing it here does not touch the
-  // radio; apply it afterwards with the radio's begin(const ConfigLoRa_t &).
-  const InterfaceSoftwareConfig &software_config() const {
-    return software_config_;
+  InterfaceSoftwareOverride &software_override() {
+    return software_override_;
   }
-  void set_software_config(const InterfaceSoftwareConfig &software_config) {
-    software_config_ = software_config;
+  const InterfaceSoftwareOverride &software_override() const {
+    return software_override_;
+  }
+
+  // The software config with the current override applied.
+  InterfaceSoftwareConfig software_config() const {
+    InterfaceSoftwareConfig config = software_config_;
+    software_override_.apply_to(config);
+    return config;
   }
 
   // Indices into the global `users` vector; assigned at runtime, not config.
@@ -419,13 +444,14 @@ public:
       return false;
     }
     Log::warn("%s: message timed out (%ld ms elapsed, limit %ld ms)",
-              hardware_config_.name, (long)elapsed.count(), (long)MSG_TIMEOUT.count());
+              hardware_config().name, (long)elapsed.count(), (long)MSG_TIMEOUT.count());
     return true;
   }
 
 private:
-  InterfaceHardwareConfig hardware_config_{};
-  InterfaceSoftwareConfig software_config_{};
+  const InterfaceHardwareConfig hardware_config_;
+  const InterfaceSoftwareConfig software_config_;
+  InterfaceSoftwareOverride software_override_;
   std::vector<std::size_t> assigned_users_{};
   Timer timer_{};
   Status status_{};
@@ -554,15 +580,16 @@ private:
 // Global state
 // ============
 WiFiClientSecure ssl_client;
-Interface interfaces[INTERFACE_COUNT];
+std::vector<Interface> interfaces;
 std::vector<User> users;
 
 // ==============
 // Initialization
 // ==============
 void init_interfaces() {
+  interfaces.reserve(INTERFACE_COUNT);
   for (std::size_t i = 0; i < INTERFACE_COUNT; ++i) {
-    interfaces[i].configure(INTERFACE_HARDWARE_CONFIGS[i], INTERFACE_SOFTWARE_CONFIGS[i]);
+    interfaces.emplace_back(i);
   }
 }
 
