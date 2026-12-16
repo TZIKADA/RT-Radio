@@ -13,23 +13,22 @@
 //   Part D  LoRa radio
 //             7. Interface             Interface
 //             8. Messages              MessageType, WakeupTarget, Message
-//             9. Airtime scaling       scale_duration_for_sf
 //   Part E  Runtime state
-//            10. Global state
-//            11. Initialization        init_interfaces
+//             9. Global state
+//            10. Initialization        init_interfaces
 //   Part F  Backend (Supabase)
-//            12. Supabase access       supabase_get_json
-//            13. Data loading          parse_protocol, fetch_users,
+//            11. Supabase access       supabase_get_json
+//            12. Data loading          parse_protocol, fetch_users,
 //                                      fetch_devices, load_from_supabase
 //   Part G  Execution
-//            14. Tasks                 communication_task, data_control_task,
+//            13. Tasks                 communication_task, data_control_task,
 //                                      start_tasks
-//            15. Arduino entry points  setup, loop
+//            14. Arduino entry points  setup, loop
 //
 // NOTE: every class/struct is defined before the free-function sections below.
 // The Arduino preprocessor inserts auto-generated function prototypes before
-// the first function (scale_duration_for_sf), so a type defined after it can't
-// be used in a signature. Keep all types in Parts A to D, above that function.
+// the first function (init_interfaces), so a type defined after it can't be
+// used in a signature. Keep all types in Parts A to D, above it.
 
 // ----------------------------------------------------------------------------
 // Part A: Setup
@@ -47,7 +46,6 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
-#include <cmath>
 #include <cstdarg>
 #include <cstddef>
 #include <cstdio>
@@ -121,7 +119,7 @@ using InterfaceSoftwareConfig = ConfigLoRa_t;
 // regulations.
 const InterfaceSoftwareConfig INTERFACE_SOFTWARE_CONFIGS[] = {
   { 868.1f, 125.0f, 7, 5, RADIOLIB_LORA_SYNC_WORD_PRIVATE, 14, 8 },
-  { 868.3f, 125.0f, 9, 5, RADIOLIB_LORA_SYNC_WORD_PRIVATE, 14, 8 },
+  { 868.3f, 125.0f, 7, 5, RADIOLIB_LORA_SYNC_WORD_PRIVATE, 14, 8 },
 };
 static_assert(sizeof(INTERFACE_SOFTWARE_CONFIGS) / sizeof(INTERFACE_SOFTWARE_CONFIGS[0])
                 == INTERFACE_COUNT,
@@ -376,9 +374,6 @@ public:
   void set_software_config(const InterfaceSoftwareConfig &software_config) {
     software_config_ = software_config;
   }
-  int spreading_factor() const {
-    return software_config_.spreadingFactor;
-  }
 
   // Indices into the global `users` vector; assigned at runtime, not config.
   const std::vector<std::size_t> &assigned_users() const {
@@ -550,20 +545,6 @@ private:
 
   std::vector<unsigned char> payload_{};
 };
-
-// ===============
-// Airtime scaling
-// ===============
-std::chrono::milliseconds scale_duration_for_sf(
-  std::chrono::milliseconds duration, int source_sf, int target_sf) {
-  // Approximation: each SF step roughly doubles airtime when other radio
-  // parameters and payload size are unchanged.
-  const double scaled_ms = std::ldexp(
-    static_cast<double>(duration.count()), target_sf - source_sf);
-  return std::chrono::milliseconds{
-    static_cast<std::chrono::milliseconds::rep>(std::llround(scaled_ms))
-  };
-}
 
 // ----------------------------------------------------------------------------
 // Part E: Runtime state
