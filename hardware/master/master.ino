@@ -5,17 +5,18 @@
 //   2. Configuration        all tunable constants
 //   3. Logging              Log
 //   4. Timing               Timer
-//   5. Data model           Protocol, Device, User
-//   6. LoRa interface       Interface
-//   7. Messages             MessageType, WakeupTarget, Message
-//   8. Utility functions    scale_duration_for_sf
-//   9. Global state
-//  10. Initialization       init_interfaces
-//  11. Supabase access      supabase_get_json
-//  12. Data loading         parse_protocol, fetch_users, fetch_devices,
+//   5. Status               Health, Status
+//   6. Data model           Protocol, Device, User
+//   7. LoRa interface       Interface
+//   8. Messages             MessageType, WakeupTarget, Message
+//   9. Utility functions    scale_duration_for_sf
+//  10. Global state
+//  11. Initialization       init_interfaces
+//  12. Supabase access      supabase_get_json
+//  13. Data loading         parse_protocol, fetch_users, fetch_devices,
 //                           load_from_supabase
-//  13. Tasks                communication_task, data_control_task, start_tasks
-//  14. Arduino entry points setup, loop
+//  14. Tasks                communication_task, data_control_task, start_tasks
+//  15. Arduino entry points setup, loop
 //
 // NOTE: every class/struct is defined before the free-function sections below.
 // The Arduino preprocessor inserts auto-generated function prototypes before
@@ -97,6 +98,10 @@ constexpr std::size_t INTERFACE_COUNT =
 
 constexpr std::chrono::milliseconds MSG_TIMEOUT{ 5000 };
 
+// --- Status ---
+constexpr unsigned int MAX_FAILED_COUNT = 3;                      // consecutive failures before Down
+constexpr std::chrono::milliseconds DOWN_RETRY_TIMEOUT{ 60000 };  // wait before re-probing a Down device
+
 // --- Tasks ---
 // tskNO_AFFINITY lets the scheduler pick a core (also works on single-core chips).
 constexpr unsigned int COMM_TASK_STACK_BYTES = 4096;
@@ -167,6 +172,37 @@ private:
   std::chrono::steady_clock::time_point start_time_{};
 };
 
+// ======
+// Status
+// ======
+enum class Health {
+  Up,
+  Down,
+};
+
+// Counts consecutive failures; the health is derived from the count.
+class Status {
+public:
+  void failed() {
+    ++failed_count_;
+  }
+
+  void success() {
+    failed_count_ = 0;
+  }
+
+  unsigned int failed_count() const {
+    return failed_count_;
+  }
+
+  Health health() const {
+    return failed_count_ < MAX_FAILED_COUNT ? Health::Up : Health::Down;
+  }
+
+private:
+  unsigned int failed_count_ = 0;
+};
+
 // ==========
 // Data model
 // ==========
@@ -208,11 +244,19 @@ public:
     return timer_;
   }
 
+  Status &status() {
+    return status_;
+  }
+  const Status &status() const {
+    return status_;
+  }
+
 private:
   long long id_{};
   std::string name_{};
   Protocol protocol_{};
   Timer timer_{};
+  Status status_{};
 };
 
 class User {
@@ -245,6 +289,20 @@ public:
     return timer_;
   }
 
+  // Summary derived from the user's devices, not stored: Down if every device
+  // is Down, otherwise Up (also Up when the user has no devices).
+  Health devices_health() const {
+    if (devices_.empty()) {
+      return Health::Up;
+    }
+    for (const Device &device : devices_) {
+      if (device.status().health() == Health::Up) {
+        return Health::Up;
+      }
+    }
+    return Health::Down;
+  }
+
 private:
   long long id_{};
   std::string name_{};
@@ -273,11 +331,32 @@ public:
     return assigned_users_;
   }
 
+  // Summary derived from the assigned users, not stored: Down if every
+  // assigned user is Down, otherwise Up (also Up with no assigned users).
+  Health users_health(const std::vector<User> &all_users) const {
+    if (assigned_users_.empty()) {
+      return Health::Up;
+    }
+    for (std::size_t user_index : assigned_users_) {
+      if (all_users[user_index].devices_health() == Health::Up) {
+        return Health::Up;
+      }
+    }
+    return Health::Down;
+  }
+
   Timer &timer() {
     return timer_;
   }
   const Timer &timer() const {
     return timer_;
+  }
+
+  Status &status() {
+    return status_;
+  }
+  const Status &status() const {
+    return status_;
   }
 
   // Returns true (and logs a warning) if the current message has been in
@@ -296,6 +375,7 @@ private:
   InterfaceConfig config_{};
   std::vector<std::size_t> assigned_users_{};
   Timer timer_{};
+  Status status_{};
 };
 
 // ========
