@@ -6,7 +6,7 @@
 //   3. Logging              Log
 //   4. Data model           Protocol, Device, User
 //   5. LoRa interface       Interface
-//   6. Message composition  MessageType, WakeupTarget, Message
+//   6. Messages             MessageType, WakeupTarget, Message
 //   7. Utility functions    scale_duration_for_sf
 //   8. Global state
 //   9. Initialization       init_interfaces
@@ -29,11 +29,11 @@
 #include <WiFiClientSecure.h>
 
 #include <algorithm>
-#include <chrono>
 #include <cctype>
+#include <chrono>
+#include <cmath>
 #include <cstdarg>
 #include <cstddef>
-#include <cmath>
 #include <cstdio>
 #include <map>
 #include <string>
@@ -304,18 +304,10 @@ public:
     return true;
   }
 
-  const std::string &payload() const {
-    return payload_;
-  }
-  void set_payload(std::string payload) {
-    payload_ = std::move(payload);
-  }
-
 private:
   InterfaceConfig config_{};
   std::vector<std::size_t> assigned_users_{};
   std::chrono::steady_clock::time_point message_start_time_{};
-  std::string payload_{};
 };
 
 // ========
@@ -466,8 +458,6 @@ void init_interfaces() {
 // ===============
 // Supabase access
 // ===============
-// Supabase exposes the tables through its REST API. Each request returns a
-// JSON array containing only the columns selected by the query.
 bool supabase_get_json(const char *table, const String &query,
                        JsonDocument &response) {
   const String endpoint =
@@ -515,9 +505,6 @@ bool supabase_get_json(const char *table, const String &query,
 // Data loading
 // ============
 static bool parse_protocol(const char *raw, Protocol &out) {
-  if (!raw) {
-    return false;
-  }
   std::string s(raw);
   std::transform(s.begin(), s.end(), s.begin(),
                  [](unsigned char c) {
@@ -535,8 +522,7 @@ static bool parse_protocol(const char *raw, Protocol &out) {
   return true;
 }
 
-// UUID links the public users/devices rows through auth.users.id. API IDs
-// remain the identities stored in User and Device; vector indices are local.
+// UUID links the public users/devices rows through auth.users.id.
 bool fetch_users(std::vector<User> &out,
                  std::map<std::string, std::size_t> &uuid_to_index) {
   out.clear();
@@ -549,12 +535,7 @@ bool fetch_users(std::vector<User> &out,
   }
 
   for (JsonObject row : response.as<JsonArray>()) {
-    if (!row["id"].is<long long>()) {
-      Log::warn("Skipping user with invalid id");
-      continue;
-    }
-
-    const long long user_id = row["id"].as<long long>();
+    const long long user_id = row["id"] | 0LL;
     if (user_id == 0) {
       Log::warn("Skipping user with invalid id");
       continue;
@@ -584,8 +565,8 @@ bool fetch_devices(std::vector<User> &loaded_users,
     return true;
   }
 
-  // Fetch only devices owned by the active users returned above. UUID values
-  // come from the database and contain only hexadecimal digits and hyphens.
+  // UUIDs come from the database (hex digits and hyphens only), so they are
+  // safe to put in the query unescaped.
   String query = "select=id,owner_id,protocol,name&owner_id=in.(";
   bool first = true;
   for (const auto &entry : uuid_to_index) {
@@ -606,24 +587,19 @@ bool fetch_devices(std::vector<User> &loaded_users,
   for (JsonObject row : response.as<JsonArray>()) {
     const char *owner_uuid = row["owner_id"] | "";
     const auto owner_it = uuid_to_index.find(owner_uuid);
-    if (owner_it == uuid_to_index.end() || owner_it->second >= loaded_users.size()) {
+    if (owner_it == uuid_to_index.end()) {
       continue;
     }
     User &owner = loaded_users[owner_it->second];
 
-    if (!row["id"].is<long long>()) {
-      Log::warn("Skipping device with invalid id");
-      continue;
-    }
-    const long long device_id = row["id"].as<long long>();
+    const long long device_id = row["id"] | 0LL;
     if (device_id == 0) {
       Log::warn("Skipping device with invalid id");
       continue;
     }
 
     Protocol protocol;
-    const char *protocol_name = row["protocol"] | "";
-    if (!parse_protocol(protocol_name, protocol)) {
+    if (!parse_protocol(row["protocol"] | "", protocol)) {
       const char *device_name = row["name"] | "";
       Log::warn("Skipping device '%s' of user %lld: unknown protocol",
                 device_name, owner.id());
