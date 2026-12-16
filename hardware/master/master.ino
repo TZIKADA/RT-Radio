@@ -1,26 +1,39 @@
-// ==========
+// ===========
 // File layout
-// ==========
-//   1. Imports
-//   2. Configuration        all tunable constants
-//   3. Logging              Log
-//   4. Timing               Timer
-//   5. Status               Health, Status
-//   6. Data model           Protocol, Device, User
-//   7. LoRa interface       Interface
-//   8. Messages             MessageType, WakeupTarget, Message
-//   9. Utility functions    scale_duration_for_sf
-//  10. Global state
-//  11. Initialization       init_interfaces
-//  12. Supabase access      supabase_get_json
-//  13. Data loading         parse_protocol, fetch_users, fetch_devices,
-//                           load_from_supabase
-//  14. Tasks                communication_task, data_control_task, start_tasks
-//  15. Arduino entry points setup, loop
+// ===========
+//   Part A  Setup
+//             1. Imports
+//             2. Configuration         all tunable constants
+//   Part B  Core utilities
+//             3. Logging               Log
+//             4. Timing                Timer
+//             5. Health tracking       Health, Status
+//   Part C  Data model
+//             6. Users and devices     Protocol, Device, User
+//   Part D  LoRa radio
+//             7. Interface             Interface
+//             8. Messages              MessageType, WakeupTarget, Message
+//             9. Airtime scaling       scale_duration_for_sf
+//   Part E  Runtime state
+//            10. Global state
+//            11. Initialization        init_interfaces
+//   Part F  Backend (Supabase)
+//            12. Supabase access       supabase_get_json
+//            13. Data loading          parse_protocol, fetch_users,
+//                                      fetch_devices, load_from_supabase
+//   Part G  Execution
+//            14. Tasks                 communication_task, data_control_task,
+//                                      start_tasks
+//            15. Arduino entry points  setup, loop
 //
 // NOTE: every class/struct is defined before the free-function sections below.
 // The Arduino preprocessor inserts auto-generated function prototypes before
-// the first function, so a type defined after it can't be used in a signature.
+// the first function (scale_duration_for_sf), so a type defined after it can't
+// be used in a signature. Keep all types in Parts A to D, above that function.
+
+// ----------------------------------------------------------------------------
+// Part A: Setup
+// ----------------------------------------------------------------------------
 
 // =======
 // Imports
@@ -115,9 +128,10 @@ static_assert(sizeof(INTERFACE_SOFTWARE_CONFIGS) / sizeof(INTERFACE_SOFTWARE_CON
                 == INTERFACE_COUNT,
               "INTERFACE_SOFTWARE_CONFIGS must have one entry per INTERFACE_HARDWARE_CONFIGS entry");
 
+// --- Messaging ---
 constexpr std::chrono::milliseconds MSG_TIMEOUT{ 5000 };
 
-// --- Status ---
+// --- Health tracking ---
 constexpr unsigned int MAX_FAILED_COUNT = 3;                      // consecutive failures before Down
 constexpr std::chrono::milliseconds DOWN_RETRY_TIMEOUT{ 60000 };  // wait before re-probing a Down device
 
@@ -132,6 +146,10 @@ constexpr unsigned int DATA_TASK_STACK_BYTES = 4096;
 constexpr UBaseType_t DATA_TASK_PRIORITY = 1;
 constexpr BaseType_t DATA_TASK_CORE = tskNO_AFFINITY;
 constexpr unsigned int DATA_LOOP_DELAY_MS = 10;
+
+// ----------------------------------------------------------------------------
+// Part B: Core utilities
+// ----------------------------------------------------------------------------
 
 // =======
 // Logging
@@ -191,9 +209,9 @@ private:
   std::chrono::steady_clock::time_point start_time_{};
 };
 
-// ======
-// Status
-// ======
+// ===============
+// Health tracking
+// ===============
 enum class Health {
   Up,
   Down,
@@ -222,9 +240,13 @@ private:
   unsigned int failed_count_ = 0;
 };
 
-// ==========
-// Data model
-// ==========
+// ----------------------------------------------------------------------------
+// Part C: Data model
+// ----------------------------------------------------------------------------
+
+// =================
+// Users and devices
+// =================
 // Users and devices keep their API IDs; vector indices are local lookup
 // shortcuts only.
 enum class Protocol {
@@ -329,9 +351,13 @@ private:
   Timer timer_{};
 };
 
-// ==============
-// LoRa interface
-// ==============
+// ----------------------------------------------------------------------------
+// Part D: LoRa radio
+// ----------------------------------------------------------------------------
+
+// =========
+// Interface
+// =========
 class Interface {
 public:
   void configure(const InterfaceHardwareConfig &hardware_config,
@@ -528,9 +554,9 @@ private:
   std::vector<unsigned char> payload_{};
 };
 
-// =================
-// Utility functions
-// =================
+// ===============
+// Airtime scaling
+// ===============
 std::chrono::milliseconds scale_duration_for_sf(
   std::chrono::milliseconds duration, int source_sf, int target_sf) {
   // Approximation: each SF step roughly doubles airtime when other radio
@@ -541,6 +567,10 @@ std::chrono::milliseconds scale_duration_for_sf(
     static_cast<std::chrono::milliseconds::rep>(std::llround(scaled_ms))
   };
 }
+
+// ----------------------------------------------------------------------------
+// Part E: Runtime state
+// ----------------------------------------------------------------------------
 
 // ============
 // Global state
@@ -557,6 +587,10 @@ void init_interfaces() {
     interfaces[i].configure(INTERFACE_HARDWARE_CONFIGS[i], INTERFACE_SOFTWARE_CONFIGS[i]);
   }
 }
+
+// ----------------------------------------------------------------------------
+// Part F: Backend (Supabase)
+// ----------------------------------------------------------------------------
 
 // ===============
 // Supabase access
@@ -741,6 +775,10 @@ bool load_from_supabase() {
   }
   return true;
 }
+
+// ----------------------------------------------------------------------------
+// Part G: Execution
+// ----------------------------------------------------------------------------
 
 // =====
 // Tasks
