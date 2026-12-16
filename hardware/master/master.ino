@@ -27,6 +27,7 @@
 // =======
 #include <ArduinoJson.h>  // ArduinoJson 7
 #include <HTTPClient.h>
+#include <RadioLib.h>  // RadioLib >= 7.7.0 (ConfigLoRa_t)
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 
@@ -73,28 +74,60 @@ constexpr const char *SUPABASE_AUTH_TOKEN = "";
 constexpr unsigned long HTTP_TIMEOUT_MS = 10000;
 constexpr int SSL_HANDSHAKE_TIMEOUT_S = 5;
 
-// --- LoRa interfaces (manually configured, never fetched from the database) ---
+// --- LoRa interfaces ---
 // Every interface handles every protocol. Add, remove or edit entries in
-// INTERFACE_CONFIGS; everything else sizes itself from it.
-struct InterfaceConfig {
+// INTERFACE_HARDWARE and INTERFACE_LORA_DEFAULTS (same order, same length);
+// everything else sizes itself from them.
+
+// Constant physical connections, manually configured, never fetched from the
+// database and never changed at runtime.
+struct InterfaceHardware {
   const char *name;
   int pin_cs;
   int pin_irq;
   int pin_rst;
   int pin_busy;
-  double freq_mhz;
   int baud;
-  int spreading_factor;
 };
 
-// Fields: name, CS, IRQ, RST, BUSY, freq MHz, baud, spreading factor.
-// NOTE: pin numbers and radio parameters below are placeholders.
-constexpr InterfaceConfig INTERFACE_CONFIGS[] = {
-  { "lora0", 5, 4, 14, 13, 915.0, 9600, 7 },
-  { "lora1", 15, 16, 17, 18, 915.0, 9600, 9 },
+// Fields: name, CS, IRQ, RST, BUSY, baud.
+// NOTE: pin numbers are placeholders; adjust them to your wiring.
+constexpr InterfaceHardware INTERFACE_HARDWARE[] = {
+  { "radio_a", 21, 22, 25, 26, 57600 },
+  { "radio_b", 27, 32, 33, 35, 57600 },
 };
 constexpr std::size_t INTERFACE_COUNT =
-  sizeof(INTERFACE_CONFIGS) / sizeof(INTERFACE_CONFIGS[0]);
+  sizeof(INTERFACE_HARDWARE) / sizeof(INTERFACE_HARDWARE[0]);
+
+// Builds a RadioLib LoRa configuration. This is the dynamic part: each
+// Interface starts from these defaults and may be reconfigured at runtime.
+inline ConfigLoRa_t make_lora_config(float frequency_mhz, float bandwidth_khz,
+                                     uint8_t spreading_factor,
+                                     uint8_t coding_rate, uint8_t sync_word,
+                                     int8_t power_dbm,
+                                     uint16_t preamble_length) {
+  ConfigLoRa_t config;
+  config.frequency = frequency_mhz;
+  config.bandwidth = bandwidth_khz;
+  config.spreadingFactor = spreading_factor;
+  config.codingRate = coding_rate;
+  config.syncWord = sync_word;
+  config.power = power_dbm;
+  config.preambleLength = preamble_length;
+  return config;
+}
+
+// Fields: freq MHz, bandwidth kHz, SF, coding rate (5 = 4/5), sync word,
+// power dBm, preamble symbols.
+// NOTE: radio parameters are placeholders; adjust them to your region and
+// regulations.
+const ConfigLoRa_t INTERFACE_LORA_DEFAULTS[] = {
+  make_lora_config(868.1f, 125.0f, 7, 5, RADIOLIB_LORA_SYNC_WORD_PRIVATE, 14, 8),
+  make_lora_config(868.3f, 125.0f, 9, 5, RADIOLIB_LORA_SYNC_WORD_PRIVATE, 14, 8),
+};
+static_assert(sizeof(INTERFACE_LORA_DEFAULTS) / sizeof(INTERFACE_LORA_DEFAULTS[0])
+                == INTERFACE_COUNT,
+              "INTERFACE_LORA_DEFAULTS must have one entry per INTERFACE_HARDWARE entry");
 
 constexpr std::chrono::milliseconds MSG_TIMEOUT{ 5000 };
 
@@ -315,12 +348,26 @@ private:
 // ==============
 class Interface {
 public:
-  void configure(const InterfaceConfig &config) {
-    config_ = config;
+  void configure(const InterfaceHardware &hardware, const ConfigLoRa_t &lora) {
+    hardware_ = hardware;
+    lora_ = lora;
   }
 
-  const InterfaceConfig &config() const {
-    return config_;
+  // Constant physical connections.
+  const InterfaceHardware &hardware() const {
+    return hardware_;
+  }
+
+  // Dynamic LoRa configuration (RadioLib). Changing it here does not touch the
+  // radio; apply it afterwards with the radio's begin(const ConfigLoRa_t &).
+  const ConfigLoRa_t &lora() const {
+    return lora_;
+  }
+  void set_lora(const ConfigLoRa_t &lora) {
+    lora_ = lora;
+  }
+  int spreading_factor() const {
+    return lora_.spreadingFactor;
   }
 
   // Indices into the global `users` vector; assigned at runtime, not config.
@@ -367,12 +414,13 @@ public:
       return false;
     }
     Log::warn("%s: message timed out (%ld ms elapsed, limit %ld ms)",
-              config_.name, (long)elapsed.count(), (long)MSG_TIMEOUT.count());
+              hardware_.name, (long)elapsed.count(), (long)MSG_TIMEOUT.count());
     return true;
   }
 
 private:
-  InterfaceConfig config_{};
+  InterfaceHardware hardware_{};
+  ConfigLoRa_t lora_{};
   std::vector<std::size_t> assigned_users_{};
   Timer timer_{};
   Status status_{};
@@ -519,7 +567,7 @@ std::vector<User> users;
 // ==============
 void init_interfaces() {
   for (std::size_t i = 0; i < INTERFACE_COUNT; ++i) {
-    interfaces[i].configure(INTERFACE_CONFIGS[i]);
+    interfaces[i].configure(INTERFACE_HARDWARE[i], INTERFACE_LORA_DEFAULTS[i]);
   }
 }
 
@@ -749,7 +797,8 @@ void setup() {
 
   init_interfaces();
   Log::info("Configured %u LoRa interface(s)", (unsigned)INTERFACE_COUNT);
-  // TODO: initialise each radio here using interfaces[i].config() pins/params.
+  // TODO: initialise each radio here using interfaces[i].hardware() pins and
+  // interfaces[i].lora() parameters.
 
   Log::info("Connecting to Wi-Fi...");
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
