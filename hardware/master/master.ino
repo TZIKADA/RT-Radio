@@ -75,38 +75,36 @@ constexpr const char *SUPABASE_AUTH_TOKEN = "";
 constexpr unsigned long HTTP_TIMEOUT_MS = 10000;
 constexpr int SSL_HANDSHAKE_TIMEOUT_S = 5;
 
-// --- LoRa radio profile ---
-// Private LoRa link using the Israel AS923-4 channel plan.
-// RadioLib ConfigLoRa_t expects frequency and bandwidth as integer Hz values.
-// This is a private LoRa profile, not a complete LoRaWAN implementation.
-const ConfigLoRa_t LORA_RADIO_CONFIG = {
-  917300000UL,  // 917.3 MHz: first AS923-4 channel
-  125000UL,     // 125 kHz bandwidth
-  9,            // spreading factor
-  7,            // coding rate 4/7
-  RADIOLIB_LORA_SYNC_WORD_PRIVATE,
-  10,  // output power: 10 dBm
-  8    // preamble: 8 symbols
-};
-
 // --- LoRa interfaces (manually configured, never fetched from the database) ---
-// All interfaces use the same RF profile above. Only the physical pin mapping
-// differs between interfaces. Use -1 for an unused pin.
-//   irq:  DIO0 on SX1276
-//   gpio: DIO1 on SX1276
+// Every interface handles every protocol. Add, remove or edit entries in
+// INTERFACE_CONFIGS; everything else sizes itself from it.
+// Fields map to RadioLib: Module(cs, irq, rst, gpio) and
+// begin(freq, bw, sf, cr, syncWord, power, preambleLength). Use -1 for an
+// unused pin.
+//   irq:  DIO0
+//   gpio: DIO1
 struct InterfaceConfig {
   const char *name;
   int pin_cs;
   int pin_irq;
   int pin_rst;
   int pin_gpio;
+  float freq_mhz;
+  float bandwidth_khz;
+  uint8_t spreading_factor;
+  uint8_t coding_rate;  // denominator of 4/x, 5 to 8
+  uint8_t sync_word;
+  int8_t power_dbm;
+  uint16_t preamble_length;
 };
 
-// Fields: name, CS, IRQ (DIO0), RST, GPIO (DIO1).
-// Pin numbers are board-specific and should match the actual wiring.
+// Fields: name, CS, IRQ (DIO0), RST, GPIO (DIO1), freq MHz, bandwidth
+// kHz, spreading factor, coding rate, sync word, power dBm, preamble length.
+// All interfaces use SX1276. NOTE: pin numbers and radio parameters below
+// are placeholders; set them to match your actual wiring and radio settings.
 constexpr InterfaceConfig INTERFACE_CONFIGS[] = {
-  { "lora0", 5, 4, 14, 13 },
-  { "lora1", 15, 16, 17, 18 },
+  { "lora0", 5, 4, 14, 13, 915.0f, 125.0f, 7, 5, 0x12, 14, 8 },
+  { "lora1", 15, 16, 17, 18, 915.0f, 125.0f, 9, 5, 0x12, 14, 8 },
 };
 constexpr std::size_t INTERFACE_COUNT =
   sizeof(INTERFACE_CONFIGS) / sizeof(INTERFACE_CONFIGS[0]);
@@ -553,8 +551,9 @@ bool init_radio(Interface &iface) {
   Module *module = new Module(c.pin_cs, c.pin_irq, c.pin_rst, c.pin_gpio);
 
   SX1276 *radio = new SX1276(module);
-
-  const int16_t result = radio->begin(LORA_RADIO_CONFIG);
+  const int16_t result = radio->begin(
+    c.freq_mhz, c.bandwidth_khz, c.spreading_factor, c.coding_rate,
+    c.sync_word, c.power_dbm, c.preamble_length);
 
   if (result != RADIOLIB_ERR_NONE) {
     Log::error("%s: radio init failed (RadioLib error %d)", c.name, (int)result);
