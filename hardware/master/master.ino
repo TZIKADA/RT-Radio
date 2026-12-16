@@ -11,7 +11,7 @@
 //   8. Messages             MessageType, WakeupTarget, Message
 //   9. Utility functions    scale_duration_for_sf
 //  10. Global state
-//  11. Initialization       init_interfaces, init_radio, init_radios
+//  11. Initialization       init_interfaces
 //  12. Supabase access      supabase_get_json
 //  13. Data loading         parse_protocol, fetch_users, fetch_devices,
 //                           load_from_supabase
@@ -27,7 +27,6 @@
 // =======
 #include <ArduinoJson.h>  // ArduinoJson 7
 #include <HTTPClient.h>
-#include <RadioLib.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 
@@ -83,14 +82,8 @@ constexpr int SSL_HANDSHAKE_TIMEOUT_S = 5;
 // unused pin.
 //   irq:  DIO0 on SX127x, DIO1 on SX126x
 //   gpio: DIO1 on SX127x, BUSY on SX126x
-enum class Chip {
-  SX1262,
-  SX1276,
-};
-
 struct InterfaceConfig {
   const char *name;
-  Chip chip;
   int pin_cs;
   int pin_irq;
   int pin_rst;
@@ -104,12 +97,12 @@ struct InterfaceConfig {
   uint16_t preamble_length;
 };
 
-// Fields: name, chip, CS, IRQ, RST, GPIO, freq MHz, bandwidth kHz, spreading
+// Fields: name, CS, IRQ, RST, GPIO, freq MHz, bandwidth kHz, spreading
 // factor, coding rate, sync word, power dBm, preamble length.
 // NOTE: pin numbers and radio parameters below are placeholders.
 constexpr InterfaceConfig INTERFACE_CONFIGS[] = {
-  { "lora0", Chip::SX1262, 5, 4, 14, 13, 915.0f, 125.0f, 7, 5, 0x12, 14, 8 },
-  { "lora1", Chip::SX1276, 15, 16, 17, 18, 915.0f, 125.0f, 9, 5, 0x12, 14, 8 },
+  { "lora0", 5, 4, 14, 13, 915.0f, 125.0f, 7, 5, 0x12, 14, 8 },
+  { "lora1", 15, 16, 17, 18, 915.0f, 125.0f, 9, 5, 0x12, 14, 8 },
 };
 constexpr std::size_t INTERFACE_COUNT =
   sizeof(INTERFACE_CONFIGS) / sizeof(INTERFACE_CONFIGS[0]);
@@ -341,13 +334,6 @@ public:
     return config_;
   }
 
-  PhysicalLayer *radio() const {
-    return radio_;
-  }
-  void set_radio(PhysicalLayer *radio) {
-    radio_ = radio;
-  }
-
   // Indices into the global `users` vector; assigned at runtime, not config.
   const std::vector<std::size_t> &assigned_users() const {
     return assigned_users_;
@@ -398,7 +384,6 @@ public:
 
 private:
   InterfaceConfig config_{};
-  PhysicalLayer *radio_ = nullptr;
   std::vector<std::size_t> assigned_users_{};
   Timer timer_{};
   Status status_{};
@@ -546,50 +531,6 @@ std::vector<User> users;
 void init_interfaces() {
   for (std::size_t i = 0; i < INTERFACE_COUNT; ++i) {
     interfaces[i].configure(INTERFACE_CONFIGS[i]);
-  }
-}
-
-bool init_radio(Interface &iface) {
-  const InterfaceConfig &c = iface.config();
-
-  // Radios live for the whole program, so they are never freed.
-  Module *module = new Module(c.pin_cs, c.pin_irq, c.pin_rst, c.pin_gpio);
-
-  PhysicalLayer *radio = nullptr;
-  int16_t result = RADIOLIB_ERR_NONE;
-  switch (c.chip) {
-    case Chip::SX1262:
-      {
-        SX1262 *sx = new SX1262(module);
-        result = sx->begin(c.freq_mhz, c.bandwidth_khz, c.spreading_factor,
-                           c.coding_rate, c.sync_word, c.power_dbm,
-                           c.preamble_length);
-        radio = sx;
-        break;
-      }
-    case Chip::SX1276:
-      {
-        SX1276 *sx = new SX1276(module);
-        result = sx->begin(c.freq_mhz, c.bandwidth_khz, c.spreading_factor,
-                           c.coding_rate, c.sync_word, c.power_dbm,
-                           c.preamble_length);
-        radio = sx;
-        break;
-      }
-  }
-
-  if (result != RADIOLIB_ERR_NONE) {
-    Log::error("%s: radio init failed (RadioLib error %d)", c.name, (int)result);
-    return false;
-  }
-  iface.set_radio(radio);
-  Log::info("%s: radio ready", c.name);
-  return true;
-}
-
-void init_radios() {
-  for (Interface &iface : interfaces) {
-    init_radio(iface);
   }
 }
 
@@ -819,7 +760,7 @@ void setup() {
 
   init_interfaces();
   Log::info("Configured %u LoRa interface(s)", (unsigned)INTERFACE_COUNT);
-  init_radios();
+  // TODO: initialise each radio here using interfaces[i].config() pins/params.
 
   Log::info("Connecting to Wi-Fi...");
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
