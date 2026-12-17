@@ -63,6 +63,7 @@ constexpr InterfaceSoftwareConfig SHARED_INTERFACE_SOFTWARE_CONFIG = {
 };
 
 constexpr std::chrono::milliseconds MSG_TIMEOUT{ 5000 };
+constexpr unsigned int LOAD_SMOOTHING_FACTOR = 10;
 constexpr unsigned int MAX_FAILED_COUNT = 3;
 
 constexpr unsigned int COMM_TASK_STACK_BYTES = 4096;
@@ -197,6 +198,15 @@ public:
   const Timer &timer() const {
     return timer_;
   }
+  std::chrono::milliseconds load() const {
+    return load_;
+  }
+
+  void measure_load() {
+    load_ = (load_ * LOAD_SMOOTHING_FACTOR + timer_.duration())
+            / (LOAD_SMOOTHING_FACTOR + 1);
+  }
+
 
   Status &status() {
     return status_;
@@ -210,6 +220,7 @@ private:
   const std::string name_;
   const Protocol protocol_;
   Timer timer_{};
+  std::chrono::milliseconds load_{};
   Status status_{};
 };
 
@@ -243,6 +254,15 @@ public:
   const Timer &timer() const {
     return timer_;
   }
+  std::chrono::milliseconds load() const {
+    return load_;
+  }
+
+  void measure_load() {
+    load_ = (load_ * LOAD_SMOOTHING_FACTOR + timer_.duration())
+            / (LOAD_SMOOTHING_FACTOR + 1);
+  }
+
 
   Health devices_health() const;
 
@@ -254,6 +274,7 @@ private:
   const std::vector<std::size_t> device_indices_;
   const std::optional<Protocol> shared_protocol_;
   Timer timer_{};
+  std::chrono::milliseconds load_{};
 };
 
 class Message;
@@ -318,6 +339,15 @@ public:
   const Timer &timer() const {
     return timer_;
   }
+  std::chrono::milliseconds load() const {
+    return load_;
+  }
+
+  void measure_load() {
+    load_ = (load_ * LOAD_SMOOTHING_FACTOR + timer_.duration())
+            / (LOAD_SMOOTHING_FACTOR + 1);
+  }
+
 
   Status &status() {
     return status_;
@@ -344,6 +374,7 @@ private:
   std::vector<std::size_t> users_{};
   SoftwareOverride software_override_{};
   Timer timer_{};
+  std::chrono::milliseconds load_{};
   Status status_{};
 };
 
