@@ -1,7 +1,5 @@
-// NOTE: every class/struct is defined before the free-function sections below.
-// The Arduino preprocessor inserts auto-generated function prototypes before
-// the first function (init_interfaces), so a type defined after it can't be
-// used in a signature. Keep all types in Parts A to D, above it.
+// Keep class and struct definitions before the free-function sections below
+// so Arduino's generated prototypes can use their types.
 
 // ----------------------------------------------------------------------------
 // Part A: Setup
@@ -17,6 +15,7 @@
 #include <WiFiClientSecure.h>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <chrono>
 #include <cstdarg>
@@ -74,12 +73,11 @@ struct InterfaceHardwareConfig {
 };
 
 // NOTE: pin numbers are placeholders; adjust them to your wiring.
-constexpr InterfaceHardwareConfig INTERFACE_HARDWARE_CONFIGS[] = {
+constexpr std::array<InterfaceHardwareConfig, 2> INTERFACE_HARDWARE_CONFIGS{ {
   { "radio_a", 21, 22, 25, 26, 57600 },
   { "radio_b", 27, 32, 33, 35, 57600 },
-};
-constexpr std::size_t INTERFACE_COUNT =
-  sizeof(INTERFACE_HARDWARE_CONFIGS) / sizeof(INTERFACE_HARDWARE_CONFIGS[0]);
+} };
+constexpr std::size_t INTERFACE_COUNT = INTERFACE_HARDWARE_CONFIGS.size();
 
 using InterfaceSoftwareConfig = ConfigLoRa_t;
 
@@ -214,8 +212,7 @@ private:
 // =================
 // Users and devices
 // =================
-// Users and devices keep their API IDs; vector indices are local lookup
-// shortcuts only.
+// Users store immutable indices into the global devices table.
 enum class Protocol {
   Mistry,
   RadioHead,
@@ -224,25 +221,19 @@ enum class Protocol {
 
 class Device {
 public:
+  Device(long long id, Protocol protocol, std::string name = {})
+    : id_(id), name_(std::move(name)), protocol_(protocol) {}
+
   long long id() const {
     return id_;
-  }
-  void set_id(long long id) {
-    id_ = id;
   }
 
   const std::string &name() const {
     return name_;
   }
-  void set_name(std::string name) {
-    name_ = std::move(name);
-  }
 
   Protocol protocol() const {
     return protocol_;
-  }
-  void set_protocol(Protocol protocol) {
-    protocol_ = protocol;
   }
 
   Timer &timer() {
@@ -260,20 +251,25 @@ public:
   }
 
 private:
-  long long id_{};
-  std::string name_{};
-  Protocol protocol_{};
+  const long long id_;
+  const std::string name_;
+  const Protocol protocol_;
   Timer timer_{};
   Status status_{};
 };
 
+namespace data {
+extern std::vector<Device> devices;
+}  // namespace data
+
 class User {
 public:
-  User(long long id, std::string name, std::vector<Device> devices)
+  explicit User(long long id, std::string name = {},
+                std::vector<std::size_t> device_indices = {})
     : id_(id),
       name_(std::move(name)),
-      shared_protocol_(find_shared_protocol(devices)),
-      devices_(std::move(devices)) {}
+      device_indices_(std::move(device_indices)),
+      shared_protocol_(find_shared_protocol()) {}
 
   long long id() const {
     return id_;
@@ -283,18 +279,19 @@ public:
     return name_;
   }
 
-  // The protocol shared by all of the user's devices, fixed at creation; empty
-  // if they differ or there are none. A user-wide Wakeup is applicable only
-  // when this is set.
   const std::optional<Protocol> &shared_protocol() const {
     return shared_protocol_;
   }
 
-  const std::vector<Device> &devices() const {
-    return devices_;
+  std::size_t device_count() const {
+    return device_indices_.size();
   }
-  std::vector<Device> &devices() {
-    return devices_;
+
+  Device &device_at(std::size_t index) {
+    return data::devices[device_indices_[index]];
+  }
+  const Device &device_at(std::size_t index) const {
+    return data::devices[device_indices_[index]];
   }
 
   Timer &timer() {
@@ -304,14 +301,12 @@ public:
     return timer_;
   }
 
-  // Summary derived from the user's devices, not stored: Down if every device
-  // is Down, otherwise Up (also Up when the user has no devices).
   Health devices_health() const {
-    if (devices_.empty()) {
+    if (device_indices_.empty()) {
       return Health::Up;
     }
-    for (const Device &device : devices_) {
-      if (device.status().health() == Health::Up) {
+    for (std::size_t i = 0; i < device_indices_.size(); ++i) {
+      if (device_at(i).status().health() == Health::Up) {
         return Health::Up;
       }
     }
@@ -319,28 +314,30 @@ public:
   }
 
 private:
-  static std::optional<Protocol> find_shared_protocol(
-    const std::vector<Device> &devices) {
-    if (devices.empty()) {
+  std::optional<Protocol> find_shared_protocol() const {
+    if (device_count() == 0) {
       return std::nullopt;
     }
-    const Protocol first = devices.front().protocol();
-    for (const Device &device : devices) {
-      if (device.protocol() != first) {
+
+    const Protocol first = device_at(0).protocol();
+    for (std::size_t i = 1; i < device_count(); ++i) {
+      if (device_at(i).protocol() != first) {
         return std::nullopt;
       }
     }
     return first;
   }
 
-  // Declaration order matters: shared_protocol_ is computed from the devices
-  // argument before devices_ takes it over.
-  long long id_;
-  std::string name_;
+  const long long id_;
+  const std::string name_;
+  const std::vector<std::size_t> device_indices_;
   const std::optional<Protocol> shared_protocol_;
-  std::vector<Device> devices_;
   Timer timer_{};
 };
+
+namespace data {
+extern std::vector<User> users;
+}  // namespace data
 
 // ----------------------------------------------------------------------------
 // Part D: LoRa radio
@@ -351,9 +348,6 @@ private:
 // =========
 class Interface {
 public:
-  // Runtime mask applied on top of the shared software config whenever it is
-  // read. To make another setting overridable, add a field here and apply it
-  // in apply_to().
   struct SoftwareOverride {
     uint32_t frequency_hz = 0;
 
@@ -362,12 +356,26 @@ public:
     }
   };
 
-  void configure(const InterfaceHardwareConfig &hardware_config) {
-    hardware_config_ = hardware_config;
-  }
+  explicit Interface(const InterfaceHardwareConfig &hardware_config)
+    : hardware_config_(hardware_config) {}
 
   const InterfaceHardwareConfig &hardware_config() const {
     return hardware_config_;
+  }
+
+  void set_users(std::vector<std::size_t> user_indices) {
+    users_ = std::move(user_indices);
+  }
+
+  std::size_t user_count() const {
+    return users_.size();
+  }
+
+  User &user_at(std::size_t index) {
+    return data::users[users_[index]];
+  }
+  const User &user_at(std::size_t index) const {
+    return data::users[users_[index]];
   }
 
   SoftwareOverride &software_override() {
@@ -383,28 +391,6 @@ public:
     return config;
   }
 
-  // Indices into the global `users` vector; assigned at runtime, not config.
-  const std::vector<std::size_t> &assigned_users() const {
-    return assigned_users_;
-  }
-  std::vector<std::size_t> &assigned_users() {
-    return assigned_users_;
-  }
-
-  // Summary derived from the assigned users, not stored: Down if every
-  // assigned user is Down, otherwise Up (also Up with no assigned users).
-  Health users_health(const std::vector<User> &all_users) const {
-    if (assigned_users_.empty()) {
-      return Health::Up;
-    }
-    for (std::size_t user_index : assigned_users_) {
-      if (all_users[user_index].devices_health() == Health::Up) {
-        return Health::Up;
-      }
-    }
-    return Health::Down;
-  }
-
   Timer &timer() {
     return timer_;
   }
@@ -419,8 +405,6 @@ public:
     return status_;
   }
 
-  // Returns true (and logs a warning) if the current message has been in
-  // flight longer than MSG_TIMEOUT. Stateless: logs on every call while over.
   bool message_timed_out() const {
     const auto elapsed = timer_.duration();
     if (elapsed <= MSG_TIMEOUT) {
@@ -432,9 +416,9 @@ public:
   }
 
 private:
-  InterfaceHardwareConfig hardware_config_{};
+  const InterfaceHardwareConfig hardware_config_;
+  std::vector<std::size_t> users_{};
   SoftwareOverride software_override_{};
-  std::vector<std::size_t> assigned_users_{};
   Timer timer_{};
   Status status_{};
 };
@@ -562,17 +546,20 @@ private:
 // Global state
 // ============
 WiFiClientSecure ssl_client;
-Interface interfaces[INTERFACE_COUNT];
-std::vector<User> users;
 
-// ==============
-// Initialization
-// ==============
-void init_interfaces() {
-  for (std::size_t i = 0; i < INTERFACE_COUNT; ++i) {
-    interfaces[i].configure(INTERFACE_HARDWARE_CONFIGS[i]);
-  }
+namespace data {
+template<std::size_t... Indices>
+std::array<Interface, sizeof...(Indices)> make_interfaces(
+  std::index_sequence<Indices...>) {
+  return { { Interface(INTERFACE_HARDWARE_CONFIGS[Indices])... } };
 }
+
+std::array<Interface, INTERFACE_COUNT> interfaces =
+  make_interfaces(std::make_index_sequence<INTERFACE_COUNT>{});
+// User device indices refer to this shared device table.
+std::vector<Device> devices;
+std::vector<User> users;
+}  // namespace data
 
 // ----------------------------------------------------------------------------
 // Part F: Backend (Supabase)
@@ -656,8 +643,14 @@ bool load_from_supabase() {
     return false;
   }
 
-  std::vector<User> fresh;
-  std::size_t device_count = 0;
+  std::vector<Device> fresh_devices;
+  std::vector<long long> fresh_user_ids;
+  std::vector<std::string> fresh_user_names;
+  std::vector<std::vector<std::size_t>> fresh_user_device_indices;
+  fresh_user_ids.reserve(response.as<JsonArray>().size());
+  fresh_user_names.reserve(response.as<JsonArray>().size());
+  fresh_user_device_indices.reserve(response.as<JsonArray>().size());
+
   for (JsonObject row : response.as<JsonArray>()) {
     const long long user_id = row["id"] | 0LL;
     if (user_id == 0) {
@@ -665,7 +658,7 @@ bool load_from_supabase() {
       continue;
     }
 
-    std::vector<Device> devices;
+    std::vector<std::size_t> device_indices;
     for (JsonObject device_row : row["devices"].as<JsonArray>()) {
       const long long device_id = device_row["id"] | 0LL;
       if (device_id == 0) {
@@ -681,25 +674,35 @@ bool load_from_supabase() {
         continue;
       }
 
-      Device device;
-      device.set_id(device_id);
-      device.set_name(device_row["name"] | "");
-      device.set_protocol(protocol);
-      devices.push_back(std::move(device));
+      device_indices.push_back(fresh_devices.size());
+      fresh_devices.emplace_back(
+        device_id, protocol, std::string(device_row["name"] | ""));
     }
 
-    device_count += devices.size();
-    fresh.emplace_back(user_id, row["name"] | "", std::move(devices));
+    fresh_user_ids.push_back(user_id);
+    fresh_user_names.emplace_back(row["name"] | "");
+    fresh_user_device_indices.push_back(std::move(device_indices));
+  }
+
+  const std::size_t device_count = fresh_devices.size();
+  data::devices = std::move(fresh_devices);
+
+  std::vector<User> fresh_users;
+  fresh_users.reserve(fresh_user_ids.size());
+  for (std::size_t i = 0; i < fresh_user_ids.size(); ++i) {
+    fresh_users.emplace_back(
+      fresh_user_ids[i], std::move(fresh_user_names[i]),
+      std::move(fresh_user_device_indices[i]));
   }
 
   Log::info("Fetched %u active users with %u devices",
-            (unsigned)fresh.size(), (unsigned)device_count);
-  users = std::move(fresh);
+            (unsigned)fresh_users.size(), (unsigned)device_count);
+  data::users = std::move(fresh_users);
 
-  for (std::size_t i = 0; i < users.size(); ++i) {
+  for (const User &user : data::users) {
     Log::info("User %lld (%s): %u device(s)",
-              users[i].id(),
-              users[i].name().c_str(), (unsigned)users[i].devices().size());
+              user.id(), user.name().c_str(),
+              (unsigned)user.device_count());
   }
   return true;
 }
@@ -748,10 +751,8 @@ void start_tasks() {
 void setup() {
   Serial.begin(SERIAL_BAUD);
 
-  init_interfaces();
   Log::info("Configured %u LoRa interface(s)", (unsigned)INTERFACE_COUNT);
-  // TODO: initialise each radio here using interfaces[i].hardware_config() pins and
-  // interfaces[i].software_config() parameters.
+  // TODO: initialise each radio using its hardware_config() and software_config().
 
   Log::info("Connecting to Wi-Fi...");
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
