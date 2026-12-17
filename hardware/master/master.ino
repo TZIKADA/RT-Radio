@@ -40,15 +40,14 @@ constexpr int SSL_HANDSHAKE_TIMEOUT_S = 5;
 struct InterfaceHardwareConfig {
   const char *name;
   int pin_cs;
-  int pin_irq;
+  int pin_dio0;
   int pin_rst;
-  int pin_busy;
-  int baud;
+  int pin_dio1;
 };
 
 constexpr std::array<InterfaceHardwareConfig, 2> INTERFACE_HARDWARE_CONFIGS{ {
-  { "radio_a", 21, 22, 25, 26, 57600 },
-  { "radio_b", 27, 32, 33, 35, 57600 },
+  { "radio_a", 21, 22, 25, 26 },
+  { "radio_b", 27, 32, 33, 35 },
 } };
 constexpr std::size_t INTERFACE_COUNT = INTERFACE_HARDWARE_CONFIGS.size();
 
@@ -257,6 +256,8 @@ private:
   Timer timer_{};
 };
 
+class Message;
+
 class Interface {
 public:
   struct SoftwareOverride {
@@ -267,12 +268,25 @@ public:
     }
   };
 
-  explicit Interface(const InterfaceHardwareConfig &hardware_config)
-    : hardware_config_(hardware_config) {}
+  explicit Interface(const InterfaceHardwareConfig &config)
+    : name_(config.name),
+      module_(config.pin_cs, config.pin_dio0, config.pin_rst, config.pin_dio1),
+      radio_(&module_) {}
 
-  const InterfaceHardwareConfig &hardware_config() const {
-    return hardware_config_;
+  Interface(const Interface &) = delete;
+  Interface &operator=(const Interface &) = delete;
+  Interface(Interface &&) = delete;
+  Interface &operator=(Interface &&) = delete;
+
+  const std::string &name() const {
+    return name_;
   }
+
+  int16_t begin() {
+    return radio_.begin(software_config());
+  }
+
+  int16_t send(const Message &message);
 
   void set_users(std::vector<std::size_t> user_indices) {
     users_ = std::move(user_indices);
@@ -318,13 +332,15 @@ public:
       return false;
     }
     Log::warn("%s: message timed out (%ld ms elapsed, limit %ld ms)",
-              hardware_config_.name, (long)elapsed.count(),
+              name_.c_str(), (long)elapsed.count(),
               (long)MSG_TIMEOUT.count());
     return true;
   }
 
 private:
-  const InterfaceHardwareConfig hardware_config_;
+  const std::string name_;
+  Module module_;
+  SX1276 radio_;
   std::vector<std::size_t> users_{};
   SoftwareOverride software_override_{};
   Timer timer_{};
@@ -427,19 +443,35 @@ private:
   std::vector<unsigned char> payload_{};
 };
 
+int16_t Interface::send(const Message &message) {
+  const std::vector<unsigned char> &payload = message.payload();
+  if (payload.empty()) {
+    return RADIOLIB_ERR_INVALID_PAYLOAD;
+  }
+
+  const int16_t result = radio_.transmit(payload.data(), payload.size());
+  if (result == RADIOLIB_ERR_NONE) {
+    timer_.start();
+    status_.success();
+    Log::info("%s: transmitted %u bytes", name_.c_str(),
+              (unsigned)payload.size());
+  } else {
+    status_.failed();
+    Log::error("%s: transmission failed (%d)", name_.c_str(),
+               result);
+  }
+  return result;
+}
+
 // ----------------------------------------------------------------------------
 // D. Global runtime data
 // ----------------------------------------------------------------------------
 
 namespace data {
-template<std::size_t... Indices>
-std::array<Interface, sizeof...(Indices)> make_interfaces(
-  std::index_sequence<Indices...>) {
-  return { { Interface(INTERFACE_HARDWARE_CONFIGS[Indices])... } };
-}
-
-std::array<Interface, INTERFACE_COUNT> interfaces =
-  make_interfaces(std::make_index_sequence<INTERFACE_COUNT>{});
+std::array<Interface, INTERFACE_COUNT> interfaces{ {
+  Interface(INTERFACE_HARDWARE_CONFIGS[0]),
+  Interface(INTERFACE_HARDWARE_CONFIGS[1]),
+} };
 std::vector<Device> devices;
 std::vector<User> users;
 }  // namespace data
@@ -676,7 +708,8 @@ void start_tasks() {
 void setup() {
   Serial.begin(SERIAL_BAUD);
 
-  Log::info("Configured %u LoRa interface(s)", (unsigned)INTERFACE_COUNT);
+  Log::info("Configured %u LoRa interface(s)",
+            (unsigned)data::interfaces.size());
 
   Log::info("Connecting to Wi-Fi...");
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
