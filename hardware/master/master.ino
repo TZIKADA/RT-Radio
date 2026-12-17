@@ -1,30 +1,3 @@
-// ===========
-// File layout
-// ===========
-//   Part A  Setup
-//             1. Imports
-//             2. Configuration         all tunable constants
-//   Part B  Core utilities
-//             3. Logging               Log
-//             4. Timing                Timer
-//             5. Health tracking       Health, Status
-//   Part C  Data model
-//             6. Users and devices     Protocol, Device, User
-//   Part D  LoRa radio
-//             7. Interface             Interface
-//             8. Messages              MessageType, WakeupTarget, Message
-//   Part E  Runtime state
-//             9. Global state
-//            10. Initialization        init_interfaces
-//   Part F  Backend (Supabase)
-//            11. Supabase access       supabase_get_json
-//            12. Data loading          parse_protocol, fetch_users,
-//                                      fetch_devices, load_from_supabase
-//   Part G  Execution
-//            13. Tasks                 communication_task, data_control_task,
-//                                      start_tasks
-//            14. Arduino entry points  setup, loop
-//
 // NOTE: every class/struct is defined before the free-function sections below.
 // The Arduino preprocessor inserts auto-generated function prototypes before
 // the first function (init_interfaces), so a type defined after it can't be
@@ -112,8 +85,6 @@ using InterfaceSoftwareConfig = ConfigLoRa_t;
 
 // Software config shared globally by every interface. The frequency is not set
 // here: it comes from each Interface's runtime override.
-// Fields (in ConfigLoRa_t member order): freq MHz, bandwidth kHz, SF, coding
-// rate (5 = 4/5), sync word, power dBm, preamble symbols.
 // NOTE: radio parameters are placeholders; adjust them to your region and
 // regulations.
 constexpr InterfaceSoftwareConfig SHARED_INTERFACE_SOFTWARE_CONFIG = {
@@ -357,12 +328,10 @@ private:
 class Interface {
 public:
   // Runtime mask applied on top of the shared software config whenever it is
-  // read. Every field is zero when unset, which leaves the shared value
-  // untouched. (ConfigLoRa_t can't serve as the mask: its defaults are non-zero
-  // and 0 is a valid power.) To make another setting overridable, add a field
-  // here and apply it in apply_to().
+  // read. To make another setting overridable, add a field here and apply it
+  // in apply_to().
   struct SoftwareOverride {
-    uint32_t frequency_hz = 0;  // RadioLib's ConfigLoRa_t frequency is in Hz
+    uint32_t frequency_hz = 0;
 
     void apply_to(InterfaceSoftwareConfig &config) const {
       config.frequency = frequency_hz;
@@ -384,7 +353,6 @@ public:
     return software_override_;
   }
 
-  // The shared software config with the current override applied.
   InterfaceSoftwareConfig software_config() const {
     InterfaceSoftwareConfig config = SHARED_INTERFACE_SOFTWARE_CONFIG;
     software_override_.apply_to(config);
