@@ -123,28 +123,32 @@ private:
   }
 };
 
-class Timer {
-public:
-  void start() {
-    start_time_ = std::chrono::steady_clock::now();
-  }
-
-  std::chrono::milliseconds duration() const {
-    return std::chrono::duration_cast<std::chrono::milliseconds>(
-      std::chrono::steady_clock::now() - start_time_);
-  }
-
-private:
-  std::chrono::steady_clock::time_point start_time_{};
-};
-
 enum class Health {
   Up,
   Down,
 };
 
+// Tracks the timing, smoothed load and failure state of one entity.
 class Status {
 public:
+  void timer_start() {
+    start_time_ = std::chrono::steady_clock::now();
+  }
+
+  std::chrono::milliseconds timer_passed() const {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::steady_clock::now() - start_time_);
+  }
+
+  std::chrono::milliseconds load() const {
+    return load_;
+  }
+
+  void update_load() {
+    load_ = (load_ * LOAD_SMOOTHING_FACTOR + timer_passed())
+            / (LOAD_SMOOTHING_FACTOR + 1);
+  }
+
   void failed() {
     ++failed_count_;
   }
@@ -162,6 +166,8 @@ public:
   }
 
 private:
+  std::chrono::steady_clock::time_point start_time_{};
+  std::chrono::milliseconds load_{};
   unsigned int failed_count_ = 0;
 };
 
@@ -192,22 +198,6 @@ public:
     return protocol_;
   }
 
-  Timer &timer() {
-    return timer_;
-  }
-  const Timer &timer() const {
-    return timer_;
-  }
-  std::chrono::milliseconds load() const {
-    return load_;
-  }
-
-  void measure_load() {
-    load_ = (load_ * LOAD_SMOOTHING_FACTOR + timer_.duration())
-            / (LOAD_SMOOTHING_FACTOR + 1);
-  }
-
-
   Status &status() {
     return status_;
   }
@@ -219,8 +209,6 @@ private:
   const long long id_;
   const std::string name_;
   const Protocol protocol_;
-  Timer timer_{};
-  std::chrono::milliseconds load_{};
   Status status_{};
 };
 
@@ -248,21 +236,12 @@ public:
   Device &device_at(std::size_t index);
   const Device &device_at(std::size_t index) const;
 
-  Timer &timer() {
-    return timer_;
+  Status &status() {
+    return status_;
   }
-  const Timer &timer() const {
-    return timer_;
+  const Status &status() const {
+    return status_;
   }
-  std::chrono::milliseconds load() const {
-    return load_;
-  }
-
-  void measure_load() {
-    load_ = (load_ * LOAD_SMOOTHING_FACTOR + timer_.duration())
-            / (LOAD_SMOOTHING_FACTOR + 1);
-  }
-
 
   Health devices_health() const;
 
@@ -273,8 +252,7 @@ private:
   const std::string name_;
   const std::vector<std::size_t> device_indices_;
   const std::optional<Protocol> shared_protocol_;
-  Timer timer_{};
-  std::chrono::milliseconds load_{};
+  Status status_{};
 };
 
 class Message;
@@ -333,22 +311,6 @@ public:
     return config;
   }
 
-  Timer &timer() {
-    return timer_;
-  }
-  const Timer &timer() const {
-    return timer_;
-  }
-  std::chrono::milliseconds load() const {
-    return load_;
-  }
-
-  void measure_load() {
-    load_ = (load_ * LOAD_SMOOTHING_FACTOR + timer_.duration())
-            / (LOAD_SMOOTHING_FACTOR + 1);
-  }
-
-
   Status &status() {
     return status_;
   }
@@ -357,7 +319,7 @@ public:
   }
 
   bool message_timed_out() const {
-    const auto elapsed = timer_.duration();
+    const auto elapsed = status_.timer_passed();
     if (elapsed <= MSG_TIMEOUT) {
       return false;
     }
@@ -373,8 +335,6 @@ private:
   SX1276 radio_;
   std::vector<std::size_t> users_{};
   SoftwareOverride software_override_{};
-  Timer timer_{};
-  std::chrono::milliseconds load_{};
   Status status_{};
 };
 
@@ -456,7 +416,7 @@ int16_t Interface::send(const Message &message) {
   const std::vector<unsigned char> &payload = message.payload();
   const int16_t result = radio_.transmit(payload.data(), payload.size());
   if (result == RADIOLIB_ERR_NONE) {
-    timer_.start();
+    status_.timer_start();
     status_.success();
     Log::info("%s: transmitted %u bytes", name_.c_str(),
               (unsigned)payload.size());
