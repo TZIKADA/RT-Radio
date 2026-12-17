@@ -359,13 +359,10 @@ enum class WakeupTarget : unsigned char {
 
 class Message {
 public:
-  bool compose_news(
+  void compose_news(
     unsigned int frequency_hz, long long monitor_device_id,
     const std::vector<long long> &ordered_device_ids) {
     payload_.clear();
-    if (frequency_hz == 0 || monitor_device_id == 0 || !valid_device_ids(ordered_device_ids, monitor_device_id)) {
-      return false;
-    }
 
     payload_.reserve(1 + 4 + 8 * (1 + ordered_device_ids.size()));
     payload_.push_back(static_cast<unsigned char>(MessageType::News));
@@ -374,27 +371,19 @@ public:
     for (long long device_id : ordered_device_ids) {
       append_i64_be(payload_, device_id);
     }
-    return true;
   }
 
-  bool compose_user_wakeup(long long user_id) {
+  void compose_user_wakeup(long long user_id) {
     payload_.clear();
-    if (user_id == 0) {
-      return false;
-    }
 
     payload_.reserve(2 + 8);
     payload_.push_back(static_cast<unsigned char>(MessageType::Wakeup));
     payload_.push_back(static_cast<unsigned char>(WakeupTarget::User));
     append_i64_be(payload_, user_id);
-    return true;
   }
 
-  bool compose_device_wakeup(const std::vector<long long> &device_ids) {
+  void compose_device_wakeup(const std::vector<long long> &device_ids) {
     payload_.clear();
-    if (device_ids.empty() || !valid_device_ids(device_ids, 0)) {
-      return false;
-    }
 
     payload_.reserve(2 + 8 * device_ids.size());
     payload_.push_back(static_cast<unsigned char>(MessageType::Wakeup));
@@ -402,7 +391,6 @@ public:
     for (long long device_id : device_ids) {
       append_i64_be(payload_, device_id);
     }
-    return true;
   }
 
   const std::vector<unsigned char> &payload() const {
@@ -429,26 +417,12 @@ private:
     }
   }
 
-  static bool valid_device_ids(const std::vector<long long> &device_ids,
-                               long long excluded_id) {
-    for (std::size_t i = 0; i < device_ids.size(); ++i) {
-      const long long id = device_ids[i];
-      if (id == 0 || id == excluded_id || std::find(device_ids.begin(), device_ids.begin() + i, id) != device_ids.begin() + i) {
-        return false;
-      }
-    }
-    return true;
-  }
 
   std::vector<unsigned char> payload_{};
 };
 
 int16_t Interface::send(const Message &message) {
   const std::vector<unsigned char> &payload = message.payload();
-  if (payload.empty()) {
-    return RADIOLIB_ERR_INVALID_PAYLOAD;
-  }
-
   const int16_t result = radio_.transmit(payload.data(), payload.size());
   if (result == RADIOLIB_ERR_NONE) {
     timer_.start();
@@ -616,18 +590,10 @@ bool load_from_supabase() {
 
   for (JsonObject row : rows) {
     const long long user_id = row["id"] | 0LL;
-    if (user_id == 0) {
-      Log::warn("Skipping user with invalid id");
-      continue;
-    }
 
     std::vector<std::size_t> device_indices;
     for (JsonObject device_row : row["devices"].as<JsonArray>()) {
       const long long device_id = device_row["id"] | 0LL;
-      if (device_id == 0) {
-        Log::warn("Skipping device with invalid id");
-        continue;
-      }
 
       Protocol protocol;
       if (!parse_protocol(device_row["protocol"] | "", protocol)) {
