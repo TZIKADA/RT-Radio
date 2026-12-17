@@ -23,6 +23,7 @@
 #include <cstddef>
 #include <cstdio>
 #include <map>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -269,18 +270,25 @@ private:
 
 class User {
 public:
+  User(long long id, std::string name, std::vector<Device> devices)
+    : id_(id),
+      name_(std::move(name)),
+      shared_protocol_(find_shared_protocol(devices)),
+      devices_(std::move(devices)) {}
+
   long long id() const {
     return id_;
-  }
-  void set_id(long long id) {
-    id_ = id;
   }
 
   const std::string &name() const {
     return name_;
   }
-  void set_name(std::string name) {
-    name_ = std::move(name);
+
+  // The protocol shared by all of the user's devices, fixed at creation; empty
+  // if they differ or there are none. A user-wide Wakeup is applicable only
+  // when this is set.
+  const std::optional<Protocol> &shared_protocol() const {
+    return shared_protocol_;
   }
 
   const std::vector<Device> &devices() const {
@@ -312,10 +320,34 @@ public:
   }
 
 private:
-  long long id_{};
-  std::string name_{};
-  std::vector<Device> devices_{};
+  static std::optional<Protocol> find_shared_protocol(
+    const std::vector<Device> &devices) {
+    if (devices.empty()) {
+      return std::nullopt;
+    }
+    const Protocol first = devices.front().protocol();
+    for (const Device &device : devices) {
+      if (device.protocol() != first) {
+        return std::nullopt;
+      }
+    }
+    return first;
+  }
+
+  // Declaration order matters: shared_protocol_ is computed from the devices
+  // argument before devices_ takes it over.
+  long long id_;
+  std::string name_;
+  const std::optional<Protocol> shared_protocol_;
+  std::vector<Device> devices_;
   Timer timer_{};
+};
+
+// A user row as loaded from the database, before its devices are known.
+struct UserRecord {
+  long long id;
+  std::string uuid;
+  std::string name;
 };
 
 // ----------------------------------------------------------------------------
@@ -622,10 +654,8 @@ static bool parse_protocol(const char *raw, Protocol &out) {
 }
 
 // UUID links the public users/devices rows through auth.users.id.
-bool fetch_users(std::vector<User> &out,
-                 std::map<std::string, std::size_t> &uuid_to_index) {
+bool fetch_users(std::vector<UserRecord> &out) {
   out.clear();
-  uuid_to_index.clear();
 
   JsonDocument response;
   if (!supabase_get_json(
@@ -646,22 +676,25 @@ bool fetch_users(std::vector<User> &out,
       continue;
     }
 
-    User user;
-    user.set_id(user_id);
-    user.set_name(row["name"] | "");
-    uuid_to_index[uuid] = out.size();
-    out.push_back(std::move(user));
+    out.push_back(UserRecord{ user_id, uuid, row["name"] | "" });
   }
 
   Log::info("Fetched %u active users", (unsigned)out.size());
   return true;
 }
 
-bool fetch_devices(std::vector<User> &loaded_users,
-                   const std::map<std::string, std::size_t> &uuid_to_index) {
-  if (uuid_to_index.empty()) {
+// devices_by_user[i] holds the devices of records[i].
+bool fetch_devices(const std::vector<UserRecord> &records,
+                   std::vector<std::vector<Device>> &devices_by_user) {
+  devices_by_user.assign(records.size(), std::vector<Device>{});
+  if (records.empty()) {
     Log::info("No active users; skipping device fetch");
     return true;
+  }
+
+  std::map<std::string, std::size_t> uuid_to_index;
+  for (std::size_t i = 0; i < records.size(); ++i) {
+    uuid_to_index[records[i].uuid] = i;
   }
 
   // UUIDs come from the database (hex digits and hyphens only), so they are
@@ -689,7 +722,7 @@ bool fetch_devices(std::vector<User> &loaded_users,
     if (owner_it == uuid_to_index.end()) {
       continue;
     }
-    User &owner = loaded_users[owner_it->second];
+    const std::size_t owner_index = owner_it->second;
 
     const long long device_id = row["id"] | 0LL;
     if (device_id == 0) {
@@ -701,7 +734,7 @@ bool fetch_devices(std::vector<User> &loaded_users,
     if (!parse_protocol(row["protocol"] | "", protocol)) {
       const char *device_name = row["name"] | "";
       Log::warn("Skipping device '%s' of user %lld: unknown protocol",
-                device_name, owner.id());
+                device_name, records[owner_index].id);
       continue;
     }
 
@@ -709,7 +742,7 @@ bool fetch_devices(std::vector<User> &loaded_users,
     device.set_id(device_id);
     device.set_name(row["name"] | "");
     device.set_protocol(protocol);
-    owner.devices().push_back(std::move(device));
+    devices_by_user[owner_index].push_back(std::move(device));
     ++count;
   }
 
@@ -718,14 +751,21 @@ bool fetch_devices(std::vector<User> &loaded_users,
 }
 
 bool load_from_supabase() {
-  std::vector<User> fresh;
-  std::map<std::string, std::size_t> uuid_to_index;
-
-  if (!fetch_users(fresh, uuid_to_index)) {
+  std::vector<UserRecord> records;
+  if (!fetch_users(records)) {
     return false;
   }
-  if (!fetch_devices(fresh, uuid_to_index)) {
+
+  std::vector<std::vector<Device>> devices_by_user;
+  if (!fetch_devices(records, devices_by_user)) {
     return false;
+  }
+
+  std::vector<User> fresh;
+  fresh.reserve(records.size());
+  for (std::size_t i = 0; i < records.size(); ++i) {
+    fresh.emplace_back(records[i].id, std::move(records[i].name),
+                       std::move(devices_by_user[i]));
   }
 
   users = std::move(fresh);
