@@ -22,7 +22,6 @@
 #include <cstdarg>
 #include <cstddef>
 #include <cstdio>
-#include <map>
 #include <optional>
 #include <string>
 #include <utility>
@@ -343,13 +342,6 @@ private:
   Timer timer_{};
 };
 
-// A user row as loaded from the database, before its devices are known.
-struct UserRecord {
-  long long id;
-  std::string uuid;
-  std::string name;
-};
-
 // ----------------------------------------------------------------------------
 // Part D: LoRa radio
 // ----------------------------------------------------------------------------
@@ -653,16 +645,19 @@ static bool parse_protocol(const char *raw, Protocol &out) {
   return true;
 }
 
-// UUID links the public users/devices rows through auth.users.id.
-bool fetch_users(std::vector<UserRecord> &out) {
-  out.clear();
-
+// One request: PostgREST embeds each user's devices in the same row. This needs
+// a foreign key from devices.owner_id to users.uuid.
+bool load_from_supabase() {
   JsonDocument response;
   if (!supabase_get_json(
-        "users", "select=id,uuid,name&active=eq.true&order=id", response)) {
+        "users",
+        "select=id,name,devices(id,protocol,name)&active=eq.true&order=id&devices.order=id",
+        response)) {
     return false;
   }
 
+  std::vector<User> fresh;
+  std::size_t device_count = 0;
   for (JsonObject row : response.as<JsonArray>()) {
     const long long user_id = row["id"] | 0LL;
     if (user_id == 0) {
@@ -670,104 +665,35 @@ bool fetch_users(std::vector<UserRecord> &out) {
       continue;
     }
 
-    const char *uuid = row["uuid"] | "";
-    if (uuid[0] == '\0') {
-      Log::warn("Skipping user %lld with missing uuid", user_id);
-      continue;
+    std::vector<Device> devices;
+    for (JsonObject device_row : row["devices"].as<JsonArray>()) {
+      const long long device_id = device_row["id"] | 0LL;
+      if (device_id == 0) {
+        Log::warn("Skipping device with invalid id");
+        continue;
+      }
+
+      Protocol protocol;
+      if (!parse_protocol(device_row["protocol"] | "", protocol)) {
+        const char *device_name = device_row["name"] | "";
+        Log::warn("Skipping device '%s' of user %lld: unknown protocol",
+                  device_name, user_id);
+        continue;
+      }
+
+      Device device;
+      device.set_id(device_id);
+      device.set_name(device_row["name"] | "");
+      device.set_protocol(protocol);
+      devices.push_back(std::move(device));
     }
 
-    out.push_back(UserRecord{ user_id, uuid, row["name"] | "" });
+    device_count += devices.size();
+    fresh.emplace_back(user_id, row["name"] | "", std::move(devices));
   }
 
-  Log::info("Fetched %u active users", (unsigned)out.size());
-  return true;
-}
-
-// devices_by_user[i] holds the devices of records[i].
-bool fetch_devices(const std::vector<UserRecord> &records,
-                   std::vector<std::vector<Device>> &devices_by_user) {
-  devices_by_user.assign(records.size(), std::vector<Device>{});
-  if (records.empty()) {
-    Log::info("No active users; skipping device fetch");
-    return true;
-  }
-
-  std::map<std::string, std::size_t> uuid_to_index;
-  for (std::size_t i = 0; i < records.size(); ++i) {
-    uuid_to_index[records[i].uuid] = i;
-  }
-
-  // UUIDs come from the database (hex digits and hyphens only), so they are
-  // safe to put in the query unescaped.
-  String query = "select=id,owner_id,protocol,name&owner_id=in.(";
-  bool first = true;
-  for (const auto &entry : uuid_to_index) {
-    if (!first) {
-      query += ",";
-    }
-    query += entry.first.c_str();
-    first = false;
-  }
-  query += ")&order=id";
-
-  JsonDocument response;
-  if (!supabase_get_json("devices", query, response)) {
-    return false;
-  }
-
-  std::size_t count = 0;
-  for (JsonObject row : response.as<JsonArray>()) {
-    const char *owner_uuid = row["owner_id"] | "";
-    const auto owner_it = uuid_to_index.find(owner_uuid);
-    if (owner_it == uuid_to_index.end()) {
-      continue;
-    }
-    const std::size_t owner_index = owner_it->second;
-
-    const long long device_id = row["id"] | 0LL;
-    if (device_id == 0) {
-      Log::warn("Skipping device with invalid id");
-      continue;
-    }
-
-    Protocol protocol;
-    if (!parse_protocol(row["protocol"] | "", protocol)) {
-      const char *device_name = row["name"] | "";
-      Log::warn("Skipping device '%s' of user %lld: unknown protocol",
-                device_name, records[owner_index].id);
-      continue;
-    }
-
-    Device device;
-    device.set_id(device_id);
-    device.set_name(row["name"] | "");
-    device.set_protocol(protocol);
-    devices_by_user[owner_index].push_back(std::move(device));
-    ++count;
-  }
-
-  Log::info("Fetched %u devices for active users", (unsigned)count);
-  return true;
-}
-
-bool load_from_supabase() {
-  std::vector<UserRecord> records;
-  if (!fetch_users(records)) {
-    return false;
-  }
-
-  std::vector<std::vector<Device>> devices_by_user;
-  if (!fetch_devices(records, devices_by_user)) {
-    return false;
-  }
-
-  std::vector<User> fresh;
-  fresh.reserve(records.size());
-  for (std::size_t i = 0; i < records.size(); ++i) {
-    fresh.emplace_back(records[i].id, std::move(records[i].name),
-                       std::move(devices_by_user[i]));
-  }
-
+  Log::info("Fetched %u active users with %u devices",
+            (unsigned)fresh.size(), (unsigned)device_count);
   users = std::move(fresh);
 
   for (std::size_t i = 0; i < users.size(); ++i) {
