@@ -1,16 +1,13 @@
-// Keep class and struct definitions before the free-function sections below
-// so Arduino's generated prototypes can use their types.
+// Keep all types before the free-function sections: Arduino generates
+// prototypes before compiling the sketch.
 
 // ----------------------------------------------------------------------------
-// Part A: Setup
+// A. Platform and configuration
 // ----------------------------------------------------------------------------
 
-// =======
-// Imports
-// =======
-#include <ArduinoJson.h>  // ArduinoJson 7
+#include <ArduinoJson.h>
 #include <HTTPClient.h>
-#include <RadioLib.h>  // RadioLib >= 7.7.0 (ConfigLoRa_t)
+#include <RadioLib.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 
@@ -20,49 +17,26 @@
 #include <chrono>
 #include <cstdarg>
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
-// =============
-// Configuration
-// =============
-// --- Serial ---
 constexpr unsigned long SERIAL_BAUD = 115200;
 
-// --- Logging ---
-enum class LogLevel {
-  Info,
-  Warn,
-  Error,
-};
-constexpr LogLevel LOG_LEVEL = LogLevel::Info;
-constexpr std::size_t LOG_BUFFER_SIZE = 256;  // longer messages are truncated
-
-// --- Wi-Fi ---
 constexpr const char *WIFI_SSID = "";
 constexpr const char *WIFI_PASSWORD = "";
 constexpr unsigned long WIFI_POLL_MS = 300;
 
-// --- Supabase ---
-constexpr const char *SUPABASE_URL = "";      // e.g. https://xxxx.supabase.co (no trailing slash)
-constexpr const char *SUPABASE_API_KEY = "";  // publishable key (or legacy anon key)
-// Optional user JWT, used when requests should run as an authenticated user.
-// Leave empty to use the API key's anonymous access role.
+constexpr const char *SUPABASE_URL = "";
+constexpr const char *SUPABASE_API_KEY = "";
 constexpr const char *SUPABASE_AUTH_TOKEN = "";
 
-// --- TLS / HTTP ---
 constexpr unsigned long HTTP_TIMEOUT_MS = 10000;
 constexpr int SSL_HANDSHAKE_TIMEOUT_S = 5;
 
-// --- LoRa interfaces ---
-// Every interface handles every protocol. Add, remove or edit entries in
-// INTERFACE_HARDWARE_CONFIGS; everything else sizes itself from it.
-
-// Constant physical connections, manually configured, never fetched from the
-// database and never changed at runtime.
 struct InterfaceHardwareConfig {
   const char *name;
   int pin_cs;
@@ -72,7 +46,6 @@ struct InterfaceHardwareConfig {
   int baud;
 };
 
-// NOTE: pin numbers are placeholders; adjust them to your wiring.
 constexpr std::array<InterfaceHardwareConfig, 2> INTERFACE_HARDWARE_CONFIGS{ {
   { "radio_a", 21, 22, 25, 26, 57600 },
   { "radio_b", 27, 32, 33, 35, 57600 },
@@ -81,10 +54,6 @@ constexpr std::size_t INTERFACE_COUNT = INTERFACE_HARDWARE_CONFIGS.size();
 
 using InterfaceSoftwareConfig = ConfigLoRa_t;
 
-// Software config shared globally by every interface. The frequency is not set
-// here: it comes from each Interface's runtime override.
-// NOTE: radio parameters are placeholders; adjust them to your region and
-// regulations.
 constexpr InterfaceSoftwareConfig SHARED_INTERFACE_SOFTWARE_CONFIG = {
   .bandwidth = 125000,
   .spreadingFactor = 7,
@@ -94,15 +63,9 @@ constexpr InterfaceSoftwareConfig SHARED_INTERFACE_SOFTWARE_CONFIG = {
   .preambleLength = 8,
 };
 
-// --- Messaging ---
 constexpr std::chrono::milliseconds MSG_TIMEOUT{ 5000 };
+constexpr unsigned int MAX_FAILED_COUNT = 3;
 
-// --- Health tracking ---
-constexpr unsigned int MAX_FAILED_COUNT = 3;                      // consecutive failures before Down
-constexpr std::chrono::milliseconds DOWN_RETRY_TIMEOUT{ 60000 };  // wait before re-probing a Down device
-
-// --- Tasks ---
-// tskNO_AFFINITY lets the scheduler pick a core (also works on single-core chips).
 constexpr unsigned int COMM_TASK_STACK_BYTES = 4096;
 constexpr UBaseType_t COMM_TASK_PRIORITY = 2;
 constexpr BaseType_t COMM_TASK_CORE = tskNO_AFFINITY;
@@ -114,12 +77,17 @@ constexpr BaseType_t DATA_TASK_CORE = tskNO_AFFINITY;
 constexpr unsigned int DATA_LOOP_DELAY_MS = 10;
 
 // ----------------------------------------------------------------------------
-// Part B: Core utilities
+// B. Core services
 // ----------------------------------------------------------------------------
 
-// =======
-// Logging
-// =======
+enum class LogLevel {
+  Info,
+  Warn,
+  Error,
+};
+constexpr LogLevel LOG_LEVEL = LogLevel::Info;
+constexpr std::size_t LOG_BUFFER_SIZE = 256;
+
 class Log {
 public:
   static void info(const char *fmt, ...) {
@@ -149,17 +117,12 @@ private:
     if (level < LOG_LEVEL) {
       return;
     }
-    char buf[LOG_BUFFER_SIZE];
-    vsnprintf(buf, sizeof(buf), fmt, args);
-    Serial.printf("[%s] %s\n", tag, buf);
+    char buffer[LOG_BUFFER_SIZE];
+    vsnprintf(buffer, sizeof(buffer), fmt, args);
+    Serial.printf("[%s] %s\n", tag, buffer);
   }
 };
 
-// ======
-// Timing
-// ======
-// Uses the monotonic clock (immune to Wi-Fi/NTP clock jumps) and whole
-// milliseconds, which is ample resolution for LoRa air times.
 class Timer {
 public:
   void start() {
@@ -175,9 +138,6 @@ private:
   std::chrono::steady_clock::time_point start_time_{};
 };
 
-// ===============
-// Health tracking
-// ===============
 enum class Health {
   Up,
   Down,
@@ -206,13 +166,9 @@ private:
 };
 
 // ----------------------------------------------------------------------------
-// Part C: Data model
+// C. Domain model
 // ----------------------------------------------------------------------------
 
-// =================
-// Users and devices
-// =================
-// Users store immutable indices into the global devices table.
 enum class Protocol {
   Mistry,
   RadioHead,
@@ -258,18 +214,10 @@ private:
   Status status_{};
 };
 
-namespace data {
-extern std::vector<Device> devices;
-}  // namespace data
-
 class User {
 public:
   explicit User(long long id, std::string name = {},
-                std::vector<std::size_t> device_indices = {})
-    : id_(id),
-      name_(std::move(name)),
-      device_indices_(std::move(device_indices)),
-      shared_protocol_(find_shared_protocol()) {}
+                std::vector<std::size_t> device_indices = {});
 
   long long id() const {
     return id_;
@@ -287,12 +235,8 @@ public:
     return device_indices_.size();
   }
 
-  Device &device_at(std::size_t index) {
-    return data::devices[device_indices_[index]];
-  }
-  const Device &device_at(std::size_t index) const {
-    return data::devices[device_indices_[index]];
-  }
+  Device &device_at(std::size_t index);
+  const Device &device_at(std::size_t index) const;
 
   Timer &timer() {
     return timer_;
@@ -301,32 +245,10 @@ public:
     return timer_;
   }
 
-  Health devices_health() const {
-    if (device_indices_.empty()) {
-      return Health::Up;
-    }
-    for (std::size_t i = 0; i < device_indices_.size(); ++i) {
-      if (device_at(i).status().health() == Health::Up) {
-        return Health::Up;
-      }
-    }
-    return Health::Down;
-  }
+  Health devices_health() const;
 
 private:
-  std::optional<Protocol> find_shared_protocol() const {
-    if (device_count() == 0) {
-      return std::nullopt;
-    }
-
-    const Protocol first = device_at(0).protocol();
-    for (std::size_t i = 1; i < device_count(); ++i) {
-      if (device_at(i).protocol() != first) {
-        return std::nullopt;
-      }
-    }
-    return first;
-  }
+  std::optional<Protocol> find_shared_protocol() const;
 
   const long long id_;
   const std::string name_;
@@ -335,17 +257,6 @@ private:
   Timer timer_{};
 };
 
-namespace data {
-extern std::vector<User> users;
-}  // namespace data
-
-// ----------------------------------------------------------------------------
-// Part D: LoRa radio
-// ----------------------------------------------------------------------------
-
-// =========
-// Interface
-// =========
 class Interface {
 public:
   struct SoftwareOverride {
@@ -371,12 +282,8 @@ public:
     return users_.size();
   }
 
-  User &user_at(std::size_t index) {
-    return data::users[users_[index]];
-  }
-  const User &user_at(std::size_t index) const {
-    return data::users[users_[index]];
-  }
+  User &user_at(std::size_t index);
+  const User &user_at(std::size_t index) const;
 
   SoftwareOverride &software_override() {
     return software_override_;
@@ -411,7 +318,8 @@ public:
       return false;
     }
     Log::warn("%s: message timed out (%ld ms elapsed, limit %ld ms)",
-              hardware_config().name, (long)elapsed.count(), (long)MSG_TIMEOUT.count());
+              hardware_config_.name, (long)elapsed.count(),
+              (long)MSG_TIMEOUT.count());
     return true;
   }
 
@@ -423,9 +331,6 @@ private:
   Status status_{};
 };
 
-// ========
-// Messages
-// ========
 enum class MessageType : unsigned char {
   News = 0x01,
   Wakeup = 0x02,
@@ -438,13 +343,6 @@ enum class WakeupTarget : unsigned char {
 
 class Message {
 public:
-  // Native C++ types are used in memory. The radio payload keeps its explicit
-  // byte layout so independently built devices agree on the message format.
-  // News layout:
-  //   [type: 1 byte][frequency Hz: 4 bytes][monitor ID: 8 bytes][device IDs: 8 bytes each]
-  // The monitor is always the stable first participant. The final listed
-  // device returns to the monitor; the monitor is not repeated in the list.
-  // The same bytes can be sent on either the global or local News channel.
   bool compose_news(
     unsigned int frequency_hz, long long monitor_device_id,
     const std::vector<long long> &ordered_device_ids) {
@@ -463,8 +361,6 @@ public:
     return true;
   }
 
-  // User-wide Wakeup layout:
-  //   [type: 1 byte][scope: 1 byte][user ID: 8 bytes]
   bool compose_user_wakeup(long long user_id) {
     payload_.clear();
     if (user_id == 0) {
@@ -478,11 +374,7 @@ public:
     return true;
   }
 
-  // Device-targeted Wakeup layout:
-  //   [type: 1 byte][scope: 1 byte][device IDs: 8 bytes each]
-  // The payload length determines the number of IDs; no count field is needed.
-  bool compose_device_wakeup(
-    const std::vector<long long> &device_ids) {
+  bool compose_device_wakeup(const std::vector<long long> &device_ids) {
     payload_.clear();
     if (device_ids.empty() || !valid_device_ids(device_ids, 0)) {
       return false;
@@ -515,17 +407,14 @@ private:
 
   static void append_i64_be(std::vector<unsigned char> &out,
                             long long value) {
-    // Convert to unsigned to emit the signed value's 64-bit two's-complement
-    // representation without shifting a negative signed integer.
     const unsigned long long bits = static_cast<unsigned long long>(value);
     for (int shift = 56; shift >= 0; shift -= 8) {
       out.push_back(static_cast<unsigned char>(bits >> shift));
     }
   }
 
-  static bool valid_device_ids(
-    const std::vector<long long> &device_ids,
-    long long excluded_id) {
+  static bool valid_device_ids(const std::vector<long long> &device_ids,
+                               long long excluded_id) {
     for (std::size_t i = 0; i < device_ids.size(); ++i) {
       const long long id = device_ids[i];
       if (id == 0 || id == excluded_id || std::find(device_ids.begin(), device_ids.begin() + i, id) != device_ids.begin() + i) {
@@ -539,13 +428,8 @@ private:
 };
 
 // ----------------------------------------------------------------------------
-// Part E: Runtime state
+// D. Global runtime data
 // ----------------------------------------------------------------------------
-
-// ============
-// Global state
-// ============
-WiFiClientSecure ssl_client;
 
 namespace data {
 template<std::size_t... Indices>
@@ -556,27 +440,76 @@ std::array<Interface, sizeof...(Indices)> make_interfaces(
 
 std::array<Interface, INTERFACE_COUNT> interfaces =
   make_interfaces(std::make_index_sequence<INTERFACE_COUNT>{});
-// User device indices refer to this shared device table.
 std::vector<Device> devices;
 std::vector<User> users;
 }  // namespace data
 
+namespace network {
+WiFiClientSecure ssl_client;
+}  // namespace network
+
+User::User(long long id, std::string name,
+           std::vector<std::size_t> device_indices)
+  : id_(id),
+    name_(std::move(name)),
+    device_indices_(std::move(device_indices)),
+    shared_protocol_(find_shared_protocol()) {}
+
+Device &User::device_at(std::size_t index) {
+  return data::devices[device_indices_[index]];
+}
+
+const Device &User::device_at(std::size_t index) const {
+  return data::devices[device_indices_[index]];
+}
+
+std::optional<Protocol> User::find_shared_protocol() const {
+  if (device_count() == 0) {
+    return std::nullopt;
+  }
+
+  const Protocol first = device_at(0).protocol();
+  for (std::size_t i = 1; i < device_count(); ++i) {
+    if (device_at(i).protocol() != first) {
+      return std::nullopt;
+    }
+  }
+  return first;
+}
+
+Health User::devices_health() const {
+  if (device_count() == 0) {
+    return Health::Up;
+  }
+  for (std::size_t i = 0; i < device_count(); ++i) {
+    if (device_at(i).status().health() == Health::Up) {
+      return Health::Up;
+    }
+  }
+  return Health::Down;
+}
+
+User &Interface::user_at(std::size_t index) {
+  return data::users[users_[index]];
+}
+
+const User &Interface::user_at(std::size_t index) const {
+  return data::users[users_[index]];
+}
+
 // ----------------------------------------------------------------------------
-// Part F: Backend (Supabase)
+// E. Supabase backend
 // ----------------------------------------------------------------------------
 
-// ===============
-// Supabase access
-// ===============
 bool supabase_get_json(const char *table, const String &query,
                        JsonDocument &response) {
   const String endpoint =
     String(SUPABASE_URL) + "/rest/v1/" + table + "?" + query;
 
   HTTPClient http;
-  http.useHTTP10(true);  // allows ArduinoJson to read the response stream directly
+  http.useHTTP10(true);
   http.setTimeout(HTTP_TIMEOUT_MS);
-  if (!http.begin(ssl_client, endpoint)) {
+  if (!http.begin(network::ssl_client, endpoint)) {
     Log::error("Supabase: could not open %s", endpoint.c_str());
     return false;
   }
@@ -611,20 +544,18 @@ bool supabase_get_json(const char *table, const String &query,
   return true;
 }
 
-// ============
-// Data loading
-// ============
-static bool parse_protocol(const char *raw, Protocol &out) {
-  std::string s(raw);
-  std::transform(s.begin(), s.end(), s.begin(),
+bool parse_protocol(const char *raw, Protocol &out) {
+  std::string protocol(raw);
+  std::transform(protocol.begin(), protocol.end(), protocol.begin(),
                  [](unsigned char c) {
-                   return std::tolower(c);
+                   return static_cast<char>(std::tolower(c));
                  });
-  if (s == "mistry") {
+
+  if (protocol == "mistry") {
     out = Protocol::Mistry;
-  } else if (s == "radiohead") {
+  } else if (protocol == "radiohead") {
     out = Protocol::RadioHead;
-  } else if (s == "radiolib") {
+  } else if (protocol == "radiolib") {
     out = Protocol::RadioLib;
   } else {
     return false;
@@ -632,8 +563,6 @@ static bool parse_protocol(const char *raw, Protocol &out) {
   return true;
 }
 
-// One request: PostgREST embeds each user's devices in the same row. This needs
-// a foreign key from devices.owner_id to users.uuid.
 bool load_from_supabase() {
   JsonDocument response;
   if (!supabase_get_json(
@@ -644,14 +573,16 @@ bool load_from_supabase() {
   }
 
   std::vector<Device> fresh_devices;
-  std::vector<long long> fresh_user_ids;
-  std::vector<std::string> fresh_user_names;
-  std::vector<std::vector<std::size_t>> fresh_user_device_indices;
-  fresh_user_ids.reserve(response.as<JsonArray>().size());
-  fresh_user_names.reserve(response.as<JsonArray>().size());
-  fresh_user_device_indices.reserve(response.as<JsonArray>().size());
+  std::vector<long long> user_ids;
+  std::vector<std::string> user_names;
+  std::vector<std::vector<std::size_t>> user_device_indices;
 
-  for (JsonObject row : response.as<JsonArray>()) {
+  const JsonArray rows = response.as<JsonArray>();
+  user_ids.reserve(rows.size());
+  user_names.reserve(rows.size());
+  user_device_indices.reserve(rows.size());
+
+  for (JsonObject row : rows) {
     const long long user_id = row["id"] | 0LL;
     if (user_id == 0) {
       Log::warn("Skipping user with invalid id");
@@ -679,20 +610,19 @@ bool load_from_supabase() {
         device_id, protocol, std::string(device_row["name"] | ""));
     }
 
-    fresh_user_ids.push_back(user_id);
-    fresh_user_names.emplace_back(row["name"] | "");
-    fresh_user_device_indices.push_back(std::move(device_indices));
+    user_ids.push_back(user_id);
+    user_names.emplace_back(row["name"] | "");
+    user_device_indices.push_back(std::move(device_indices));
   }
 
   const std::size_t device_count = fresh_devices.size();
   data::devices = std::move(fresh_devices);
 
   std::vector<User> fresh_users;
-  fresh_users.reserve(fresh_user_ids.size());
-  for (std::size_t i = 0; i < fresh_user_ids.size(); ++i) {
-    fresh_users.emplace_back(
-      fresh_user_ids[i], std::move(fresh_user_names[i]),
-      std::move(fresh_user_device_indices[i]));
+  fresh_users.reserve(user_ids.size());
+  for (std::size_t i = 0; i < user_ids.size(); ++i) {
+    fresh_users.emplace_back(user_ids[i], std::move(user_names[i]),
+                             std::move(user_device_indices[i]));
   }
 
   Log::info("Fetched %u active users with %u devices",
@@ -708,22 +638,19 @@ bool load_from_supabase() {
 }
 
 // ----------------------------------------------------------------------------
-// Part G: Execution
+// F. Tasks and Arduino entry points
 // ----------------------------------------------------------------------------
 
-// =====
-// Tasks
-// =====
 void communication_task(void *) {
   for (;;) {
-    // TODO: state logging, LoRa activation.
+    // TODO: state logging and LoRa activation.
     vTaskDelay(pdMS_TO_TICKS(COMM_LOOP_DELAY_MS));
   }
 }
 
 void data_control_task(void *) {
   for (;;) {
-    // TODO: load balancing, queuing, device settings.
+    // TODO: load balancing, queuing and device settings.
     vTaskDelay(pdMS_TO_TICKS(DATA_LOOP_DELAY_MS));
   }
 }
@@ -736,6 +663,7 @@ void start_tasks() {
       != pdPASS) {
     Log::error("Failed to start communication task");
   }
+
   if (xTaskCreatePinnedToCore(data_control_task, "data_control",
                               DATA_TASK_STACK_BYTES, nullptr,
                               DATA_TASK_PRIORITY, nullptr,
@@ -745,14 +673,10 @@ void start_tasks() {
   }
 }
 
-// ====================
-// Arduino entry points
-// ====================
 void setup() {
   Serial.begin(SERIAL_BAUD);
 
   Log::info("Configured %u LoRa interface(s)", (unsigned)INTERFACE_COUNT);
-  // TODO: initialise each radio using its hardware_config() and software_config().
 
   Log::info("Connecting to Wi-Fi...");
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
@@ -761,9 +685,9 @@ void setup() {
   }
   Log::info("Wi-Fi connected");
 
-  ssl_client.setInsecure();
-  ssl_client.setTimeout(HTTP_TIMEOUT_MS);
-  ssl_client.setHandshakeTimeout(SSL_HANDSHAKE_TIMEOUT_S);
+  network::ssl_client.setInsecure();
+  network::ssl_client.setTimeout(HTTP_TIMEOUT_MS);
+  network::ssl_client.setHandshakeTimeout(SSL_HANDSHAKE_TIMEOUT_S);
 
   if (!load_from_supabase()) {
     Log::error("Failed to load users/devices from Supabase");
@@ -772,7 +696,6 @@ void setup() {
   start_tasks();
 }
 
-// All work happens in the tasks; remove the Arduino loop task.
 void loop() {
   vTaskDelete(nullptr);
 }
