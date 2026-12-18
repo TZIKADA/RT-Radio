@@ -383,23 +383,22 @@ public:
     }
   }
 
-  void compose_user_wakeup(long long user_id) {
+  // Wakes all of a user's devices. When they share one protocol a single
+  // user-addressed message is enough; otherwise each device is addressed.
+  void compose_wakeup(const User &user) {
+    const bool address_user = user.shared_protocol().has_value();
+
     payload_.clear();
-
-    payload_.reserve(2 + 8);
+    payload_.reserve(2 + 8 * (address_user ? 1 : user.device_count()));
     payload_.push_back(static_cast<unsigned char>(MessageType::Wakeup));
-    payload_.push_back(static_cast<unsigned char>(WakeupTarget::User));
-    append_i64_be(payload_, user_id);
-  }
-
-  void compose_device_wakeup(const std::vector<long long> &device_ids) {
-    payload_.clear();
-
-    payload_.reserve(2 + 8 * device_ids.size());
-    payload_.push_back(static_cast<unsigned char>(MessageType::Wakeup));
-    payload_.push_back(static_cast<unsigned char>(WakeupTarget::Devices));
-    for (long long device_id : device_ids) {
-      append_i64_be(payload_, device_id);
+    if (address_user) {
+      payload_.push_back(static_cast<unsigned char>(WakeupTarget::User));
+      append_i64_be(payload_, user.id());
+    } else {
+      payload_.push_back(static_cast<unsigned char>(WakeupTarget::Devices));
+      for (std::size_t i = 0; i < user.device_count(); ++i) {
+        append_i64_be(payload_, user.device_at(i).id());
+      }
     }
   }
 
