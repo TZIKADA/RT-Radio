@@ -183,16 +183,14 @@ enum class Protocol {
 };
 
 // Device and User are immutable. Their runtime state lives in the status
-// store (section D) and is reached through status(), which looks the slot up
-// by status_index.
+// store (section D); each entity keeps a fixed pointer to its own Status.
 class Device {
 public:
-  Device(long long id, Protocol protocol, std::string name,
-         std::size_t status_index)
+  Device(long long id, Protocol protocol, std::string name, Status &status)
     : id_(id),
       name_(std::move(name)),
       protocol_(protocol),
-      status_index_(status_index) {}
+      status_(&status) {}
 
   long long id() const {
     return id_;
@@ -213,19 +211,19 @@ private:
   const long long id_;
   const std::string name_;
   const Protocol protocol_;
-  const std::size_t status_index_;
+  Status *const status_;
 };
 
 // A user owns its devices.
 class User {
 public:
   User(long long id, std::string name, std::vector<Device> devices,
-       std::size_t status_index)
+       Status &status)
     : id_(id),
       name_(std::move(name)),
       devices_(std::move(devices)),
       shared_protocol_(find_shared_protocol(devices_)),
-      status_index_(status_index) {}
+      status_(&status) {}
 
   long long id() const {
     return id_;
@@ -254,6 +252,7 @@ public:
 private:
   static std::optional<Protocol> find_shared_protocol(
     const std::vector<Device> &devices) {
+    // Invariant: every User owns at least one supported Device.
     const Protocol first = devices[0].protocol();
     for (std::size_t i = 1; i < devices.size(); ++i) {
       if (devices[i].protocol() != first) {
@@ -267,7 +266,7 @@ private:
   const std::string name_;
   const std::vector<Device> devices_;
   const std::optional<Protocol> shared_protocol_;
-  const std::size_t status_index_;
+  Status *const status_;
 };
 
 class Message;
@@ -282,15 +281,15 @@ public:
     }
   };
 
-  // `allocation_index` is this interface's row in allocation::table and
-  // `status_index` its slot in the interface status store.
+  // `allocation_index` is this interface's row in allocation::table.
+  // The Status reference points into the fixed interface status store.
   Interface(const InterfaceHardwareConfig &config,
-            std::size_t allocation_index, std::size_t status_index)
+            std::size_t allocation_index, Status &status)
     : name_(config.name),
       module_(config.pin_cs, config.pin_dio0, config.pin_rst, config.pin_dio1),
       radio_(&module_),
       allocation_index_(allocation_index),
-      status_index_(status_index) {}
+      status_(&status) {}
 
   Interface(const Interface &) = delete;
   Interface &operator=(const Interface &) = delete;
@@ -342,7 +341,7 @@ private:
   Module module_;
   SX1276 radio_;
   const std::size_t allocation_index_;
-  const std::size_t status_index_;
+  Status *const status_;
   SoftwareOverride software_override_{};
 };
 
@@ -464,42 +463,44 @@ void init_active_users() {
   active_users();
 }
 
-// Status store: one Status per user, device and interface, addressed by the
-// status_index each of them carries. Sized once from active_users() and never
-// resized.
+// Status objects live separately from the immutable domain objects. User and
+// device storage is sized exactly once, before entities are constructed; it
+// must never be resized afterward because entities retain pointers into it.
 namespace statuses {
-std::vector<Status> &user_store() {
-  static std::vector<Status> store(::active_users().size());
-  return store;
+// All runtime status storage is centralized here. User/device storage is sized
+// once during backend initialization; interface storage has a compile-time size.
+std::vector<Status> user_store;
+std::vector<Status> device_store;
+std::array<Status, INTERFACE_COUNT> interface_store;
+
+void initialize(std::size_t user_count, std::size_t device_count) {
+  user_store.resize(user_count);
+  device_store.resize(device_count);
 }
 
-std::vector<Status> &device_store() {
-  static std::vector<Status> store = [] {
-    std::size_t total = 0;
-    for (const User &user : ::active_users()) {
-      total += user.device_count();
-    }
-    return std::vector<Status>(total);
-  }();
-  return store;
+Status &user_at(std::size_t index) {
+  return user_store[index];
 }
 
-std::array<Status, INTERFACE_COUNT> &interface_store() {
-  static std::array<Status, INTERFACE_COUNT> store;
-  return store;
+Status &device_at(std::size_t index) {
+  return device_store[index];
+}
+
+Status &interface_at(std::size_t index) {
+  return interface_store[index];
 }
 }  // namespace statuses
 
 Status &Interface::status() const {
-  return statuses::interface_store()[status_index_];
+  return *status_;
 }
 
 Status &Device::status() const {
-  return statuses::device_store()[status_index_];
+  return *status_;
 }
 
 Status &User::status() const {
-  return statuses::user_store()[status_index_];
+  return *status_;
 }
 
 Health User::devices_health() const {
@@ -531,7 +532,8 @@ namespace hardware {
 template<std::size_t... Is>
 std::array<Interface, sizeof...(Is)> make_interfaces(
   std::index_sequence<Is...>) {
-  return { { Interface(INTERFACE_HARDWARE_CONFIGS[Is], Is, Is)... } };
+  return { { Interface(INTERFACE_HARDWARE_CONFIGS[Is], Is,
+                       statuses::interface_at(Is))... } };
 }
 
 std::array<Interface, INTERFACE_COUNT> interfaces =
@@ -589,7 +591,7 @@ bool supabase_fetch_json_array(const char *table, const String &query,
   return true;
 }
 
-bool try_parse_protocol(const char *raw, Protocol &out) {
+Protocol parse_protocol(const char *raw) {
   std::string protocol(raw);
   std::transform(protocol.begin(), protocol.end(), protocol.begin(),
                  [](unsigned char c) {
@@ -597,19 +599,17 @@ bool try_parse_protocol(const char *raw, Protocol &out) {
                  });
 
   if (protocol == "mistry") {
-    out = Protocol::Mistry;
-  } else if (protocol == "radiohead") {
-    out = Protocol::RadioHead;
-  } else if (protocol == "radiolib") {
-    out = Protocol::RadioLib;
-  } else {
-    return false;
+    return Protocol::Mistry;
   }
-  return true;
+  if (protocol == "radiohead") {
+    return Protocol::RadioHead;
+  }
+  return Protocol::RadioLib;
 }
 
-// Must not call active_users() or anything in namespace statuses: it runs inside
-// active_users()'s initializer. A failed fetch returns no users (reboot to retry).
+// Runs inside active_users()'s initializer. It initializes the status backing
+// stores before constructing entities, so it must not call active_users().
+// A failed fetch returns no users (reboot to retry).
 std::vector<User> fetch_active_users_with_devices() {
   JsonDocument response;
   if (!supabase_fetch_json_array(
@@ -620,10 +620,21 @@ std::vector<User> fetch_active_users_with_devices() {
     return {};
   }
 
-  std::vector<User> result;
   const JsonArray rows = response.as<JsonArray>();
-  result.reserve(rows.size());
+
+  // Count every device so status storage can be allocated at its final size
+  // before any Device stores a pointer into it.
   std::size_t device_total = 0;
+  for (JsonObject row : rows) {
+    device_total += row["devices"].as<JsonArray>().size();
+  }
+
+  // These vectors must not be resized after pointers are handed to entities.
+  statuses::initialize(rows.size(), device_total);
+
+  std::vector<User> result;
+  result.reserve(rows.size());
+  std::size_t next_device_status = 0;
 
   for (JsonObject row : rows) {
     const long long user_id = row["id"] | 0LL;
@@ -632,21 +643,15 @@ std::vector<User> fetch_active_users_with_devices() {
     for (JsonObject device_row : row["devices"].as<JsonArray>()) {
       const long long device_id = device_row["id"] | 0LL;
 
-      Protocol protocol;
-      if (!try_parse_protocol(device_row["protocol"] | "", protocol)) {
-        const char *device_name = device_row["name"] | "";
-        Log::warn("Skipping device '%s' of user %lld: unknown protocol",
-                  device_name, user_id);
-        continue;
-      }
+      const Protocol protocol = parse_protocol(device_row["protocol"] | "");
 
       devices.emplace_back(device_id, protocol,
                            std::string(device_row["name"] | ""),
-                           device_total++);
+                           statuses::device_at(next_device_status++));
     }
 
     result.emplace_back(user_id, std::string(row["name"] | ""),
-                        std::move(devices), result.size());
+                        std::move(devices), statuses::user_at(result.size()));
   }
 
   Log::info("Fetched %u active users with %u devices",
