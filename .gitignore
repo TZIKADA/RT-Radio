@@ -36,9 +36,6 @@ log.build
 .DS_Store
 .Trash-1000/
 
-# --- Docs / generated ---
-*.pdf
-
 # --- Repomix output ---
 repomix-output.*
 repomix.config.json
