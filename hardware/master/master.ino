@@ -269,90 +269,6 @@ private:
   Status *const status_;
 };
 
-class Message;
-
-class Interface {
-public:
-  struct SoftwareOverride {
-    uint32_t frequency_hz = 0;
-
-    void apply_to(InterfaceSoftwareConfig &config) const {
-      config.frequency = frequency_hz;
-    }
-  };
-
-  // `allocation_index` is this interface's row in allocation::table.
-  // The Status reference points into the fixed interface status store.
-  Interface(const InterfaceHardwareConfig &config,
-            std::size_t allocation_index, Status &status)
-    : name_(config.name),
-      module_(config.pin_cs, config.pin_dio0, config.pin_rst, config.pin_dio1),
-      radio_(&module_),
-      allocation_index_(allocation_index),
-      status_(&status) {}
-
-  Interface(const Interface &) = delete;
-  Interface &operator=(const Interface &) = delete;
-  Interface(Interface &&) = delete;
-  Interface &operator=(Interface &&) = delete;
-
-  const std::string &name() const {
-    return name_;
-  }
-
-  int16_t init_radio() {
-    return radio_.begin(effective_software_config());
-  }
-
-  int16_t send(const Message &message);
-
-  // The users served by this interface, as allocated in allocation::table.
-  std::size_t user_count() const;
-  const User &user_at(std::size_t index) const;
-
-  SoftwareOverride &software_override() {
-    return software_override_;
-  }
-  const SoftwareOverride &software_override() const {
-    return software_override_;
-  }
-
-  InterfaceSoftwareConfig effective_software_config() const {
-    InterfaceSoftwareConfig config = SHARED_INTERFACE_SOFTWARE_CONFIG;
-    software_override_.apply_to(config);
-    return config;
-  }
-
-  Status &status() const;
-
-  bool message_timed_out() const {
-    const auto elapsed = status().timer_passed();
-    if (elapsed <= MESSAGE_TIMEOUT) {
-      return false;
-    }
-    Log::warn("%s: message timed out (%ld ms elapsed, limit %ld ms)",
-              name_.c_str(), (long)elapsed.count(),
-              (long)MESSAGE_TIMEOUT.count());
-    return true;
-  }
-
-private:
-  const std::string name_;
-  Module module_;
-  SX1276 radio_;
-  const std::size_t allocation_index_;
-  Status *const status_;
-  SoftwareOverride software_override_{};
-};
-
-// Result of balancing: which users each interface serves.
-// table[i] holds the user indices (positions in active_users()) allocated to
-// interface i (its position in hardware::interfaces). Every user belongs to
-// exactly one interface. The single instance is allocation::table.
-//   write: allocation::table[interface_index].push_back(user_index);
-//   read:  through Interface::user_count() / Interface::user_at().
-using AllocationTable = std::array<std::vector<std::size_t>, INTERFACE_COUNT>;
-
 enum class MessageType : unsigned char {
   News = 0x01,
   Wakeup = 0x02,
@@ -426,21 +342,106 @@ private:
   std::vector<unsigned char> payload_{};
 };
 
-int16_t Interface::send(const Message &message) {
-  const std::vector<unsigned char> &payload = message.payload();
-  const int16_t result = radio_.transmit(payload.data(), payload.size());
-  if (result == RADIOLIB_ERR_NONE) {
-    status().timer_start();
-    status().success();
-    Log::info("%s: transmitted %u bytes", name_.c_str(),
-              (unsigned)payload.size());
-  } else {
-    status().failed();
-    Log::error("%s: transmission failed (%d)", name_.c_str(),
-               result);
+class Interface {
+public:
+  struct SoftwareOverride {
+    uint32_t frequency_hz = 0;
+
+    void apply_to(InterfaceSoftwareConfig &config) const {
+      config.frequency = frequency_hz;
+    }
+  };
+
+  // `allocation_index` is this interface's row in allocation::table.
+  // The Status reference points into the fixed interface status store.
+  Interface(const InterfaceHardwareConfig &config,
+            std::size_t allocation_index, Status &status)
+    : name_(config.name),
+      module_(config.pin_cs, config.pin_dio0, config.pin_rst, config.pin_dio1),
+      radio_(&module_),
+      allocation_index_(allocation_index),
+      status_(&status) {}
+
+  Interface(const Interface &) = delete;
+  Interface &operator=(const Interface &) = delete;
+  Interface(Interface &&) = delete;
+  Interface &operator=(Interface &&) = delete;
+
+  const std::string &name() const {
+    return name_;
   }
-  return result;
-}
+
+  int16_t init_radio() {
+    return radio_.begin(effective_software_config());
+  }
+
+  int16_t send(const Message &message) {
+    const std::vector<unsigned char> &payload = message.payload();
+    const int16_t result = radio_.transmit(payload.data(), payload.size());
+
+    if (result == RADIOLIB_ERR_NONE) {
+      status().timer_start();
+      status().success();
+      Log::info("%s: transmitted %u bytes", name_.c_str(),
+                (unsigned)payload.size());
+    } else {
+      status().failed();
+      Log::error("%s: transmission failed (%d)", name_.c_str(),
+                 result);
+    }
+
+    return result;
+  }
+
+  // The users served by this interface, as allocated in allocation::table.
+  std::size_t user_count() const;
+  const User &user_at(std::size_t index) const;
+
+  SoftwareOverride &software_override() {
+    return software_override_;
+  }
+  const SoftwareOverride &software_override() const {
+    return software_override_;
+  }
+
+  InterfaceSoftwareConfig effective_software_config() const {
+    InterfaceSoftwareConfig config = SHARED_INTERFACE_SOFTWARE_CONFIG;
+    software_override_.apply_to(config);
+    return config;
+  }
+
+  Status &status() const;
+
+  bool message_timed_out() const {
+    const auto elapsed = status().timer_passed();
+    if (elapsed <= MESSAGE_TIMEOUT) {
+      return false;
+    }
+    Log::warn("%s: message timed out (%ld ms elapsed, limit %ld ms)",
+              name_.c_str(), (long)elapsed.count(),
+              (long)MESSAGE_TIMEOUT.count());
+    return true;
+  }
+
+private:
+  const std::string name_;
+  Module module_;
+  SX1276 radio_;
+  const std::size_t allocation_index_;
+  Status *const status_;
+  SoftwareOverride software_override_{};
+};
+
+// Result of balancing: which users each interface serves.
+// table[i] holds the user indices (positions in active_users()) allocated to
+// interface i (its position in hardware::interfaces). Every user belongs to
+// exactly one interface. The single instance is allocation::table.
+//   write: allocation::table[interface_index].push_back(user_index);
+//   read:  through Interface::user_count() / Interface::user_at().
+using AllocationTable = std::array<std::vector<std::size_t>, INTERFACE_COUNT>;
+
+
+
 
 // ----------------------------------------------------------------------------
 // D. Global runtime data
