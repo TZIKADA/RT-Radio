@@ -282,10 +282,13 @@ public:
     }
   };
 
-  explicit Interface(const InterfaceHardwareConfig &config)
+  // `allocation_index` is this interface's row in allocation::table.
+  Interface(const InterfaceHardwareConfig &config,
+            std::size_t allocation_index)
     : name_(config.name),
       module_(config.pin_cs, config.pin_dio0, config.pin_rst, config.pin_dio1),
-      radio_(&module_) {}
+      radio_(&module_),
+      allocation_index_(allocation_index) {}
 
   Interface(const Interface &) = delete;
   Interface &operator=(const Interface &) = delete;
@@ -302,14 +305,8 @@ public:
 
   int16_t send(const Message &message);
 
-  void set_users(std::vector<std::size_t> user_indices) {
-    users_ = std::move(user_indices);
-  }
-
-  std::size_t user_count() const {
-    return users_.size();
-  }
-
+  // The users served by this interface, as allocated in allocation::table.
+  std::size_t user_count() const;
   const User &user_at(std::size_t index) const;
 
   SoftwareOverride &software_override() {
@@ -347,10 +344,18 @@ private:
   const std::string name_;
   Module module_;
   SX1276 radio_;
-  std::vector<std::size_t> users_{};
+  const std::size_t allocation_index_;
   SoftwareOverride software_override_{};
   Status status_{};
 };
+
+// Result of balancing: which users each interface serves.
+// table[i] holds the user indices (positions in active_users()) allocated to
+// interface i (its position in hardware::interfaces). Every user belongs to
+// exactly one interface. The single instance is allocation::table.
+//   write: allocation::table[interface_index].push_back(user_index);
+//   read:  through Interface::user_count() / Interface::user_at().
+using AllocationTable = std::array<std::vector<std::size_t>, INTERFACE_COUNT>;
 
 enum class MessageType : unsigned char {
   News = 0x01,
@@ -501,8 +506,18 @@ Health User::devices_health() const {
   return Health::Down;
 }
 
+// The current allocation of users to interfaces. Starts empty; the balancer
+// rewrites it.
+namespace allocation {
+AllocationTable table;
+}  // namespace allocation
+
+std::size_t Interface::user_count() const {
+  return allocation::table[allocation_index_].size();
+}
+
 const User &Interface::user_at(std::size_t index) const {
-  return active_users()[users_[index]];
+  return active_users()[allocation::table[allocation_index_][index]];
 }
 
 namespace hardware {
@@ -511,7 +526,7 @@ namespace hardware {
 template<std::size_t... Is>
 std::array<Interface, sizeof...(Is)> make_interfaces(
   std::index_sequence<Is...>) {
-  return { { Interface(INTERFACE_HARDWARE_CONFIGS[Is])... } };
+  return { { Interface(INTERFACE_HARDWARE_CONFIGS[Is], Is)... } };
 }
 
 std::array<Interface, INTERFACE_COUNT> interfaces =
