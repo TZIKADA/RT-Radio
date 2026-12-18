@@ -181,10 +181,17 @@ enum class Protocol {
   RadioLib,
 };
 
+// Device and User are immutable. Their runtime state lives in the status
+// store (section D) and is reached through status(), which looks the slot up
+// by status_index.
 class Device {
 public:
-  Device(long long id, Protocol protocol, std::string name = {})
-    : id_(id), name_(std::move(name)), protocol_(protocol) {}
+  Device(long long id, Protocol protocol, std::string name,
+         std::size_t status_index)
+    : id_(id),
+      name_(std::move(name)),
+      protocol_(protocol),
+      status_index_(status_index) {}
 
   long long id() const {
     return id_;
@@ -198,24 +205,26 @@ public:
     return protocol_;
   }
 
-  Status &status() {
-    return status_;
-  }
-  const Status &status() const {
-    return status_;
-  }
+  // The status is external mutable state, so this is const on the device.
+  Status &status() const;
 
 private:
   const long long id_;
   const std::string name_;
   const Protocol protocol_;
-  Status status_{};
+  const std::size_t status_index_;
 };
 
+// A user owns its devices.
 class User {
 public:
-  explicit User(long long id, std::string name = {},
-                std::vector<std::size_t> device_indices = {});
+  User(long long id, std::string name, std::vector<Device> devices,
+       std::size_t status_index)
+    : id_(id),
+      name_(std::move(name)),
+      devices_(std::move(devices)),
+      shared_protocol_(find_shared_protocol(devices_)),
+      status_index_(status_index) {}
 
   long long id() const {
     return id_;
@@ -230,29 +239,34 @@ public:
   }
 
   std::size_t device_count() const {
-    return device_indices_.size();
+    return devices_.size();
   }
 
-  Device &device_at(std::size_t index);
-  const Device &device_at(std::size_t index) const;
+  const Device &device_at(std::size_t index) const {
+    return devices_[index];
+  }
 
-  Status &status() {
-    return status_;
-  }
-  const Status &status() const {
-    return status_;
-  }
+  Status &status() const;
 
   Health devices_health() const;
 
 private:
-  std::optional<Protocol> find_shared_protocol() const;
+  static std::optional<Protocol> find_shared_protocol(
+    const std::vector<Device> &devices) {
+    const Protocol first = devices[0].protocol();
+    for (std::size_t i = 1; i < devices.size(); ++i) {
+      if (devices[i].protocol() != first) {
+        return std::nullopt;
+      }
+    }
+    return first;
+  }
 
   const long long id_;
   const std::string name_;
-  const std::vector<std::size_t> device_indices_;
+  const std::vector<Device> devices_;
   const std::optional<Protocol> shared_protocol_;
-  Status status_{};
+  const std::size_t status_index_;
 };
 
 class Message;
@@ -295,7 +309,6 @@ public:
     return users_.size();
   }
 
-  User &user_at(std::size_t index);
   const User &user_at(std::size_t index) const;
 
   SoftwareOverride &software_override() {
@@ -432,52 +445,45 @@ int16_t Interface::send(const Message &message) {
 // D. Global runtime data
 // ----------------------------------------------------------------------------
 
-namespace data {
-std::array<Interface, INTERFACE_COUNT> interfaces{ {
-  Interface(INTERFACE_HARDWARE_CONFIGS[0]),
-  Interface(INTERFACE_HARDWARE_CONFIGS[1]),
-} };
-std::vector<Device> devices;
-std::vector<User> users;
-}  // namespace data
+// Defined in section E.
+std::vector<User> load_users();
 
-namespace network {
-WiFiClientSecure ssl_client;
-}  // namespace network
-
-User::User(long long id, std::string name,
-           std::vector<std::size_t> device_indices)
-  : id_(id),
-    name_(std::move(name)),
-    device_indices_(std::move(device_indices)),
-    shared_protocol_(find_shared_protocol()) {}
-
-Device &User::device_at(std::size_t index) {
-  return data::devices[device_indices_[index]];
+// The users (and their devices) are fetched on the first call. That call must
+// happen after Wi-Fi is connected (setup() does it). The object is a true const.
+const std::vector<User> &users() {
+  static const std::vector<User> instance = load_users();
+  return instance;
 }
 
-const Device &User::device_at(std::size_t index) const {
-  return data::devices[device_indices_[index]];
+// Status store: one Status per user and one per device, addressed by the
+// status_index each of them carries. Sized once from users() and never resized.
+namespace statuses {
+std::vector<Status> &for_users() {
+  static std::vector<Status> store(::users().size());
+  return store;
 }
 
-std::optional<Protocol> User::find_shared_protocol() const {
-  if (device_count() == 0) {
-    return std::nullopt;
-  }
-
-  const Protocol first = device_at(0).protocol();
-  for (std::size_t i = 1; i < device_count(); ++i) {
-    if (device_at(i).protocol() != first) {
-      return std::nullopt;
+std::vector<Status> &for_devices() {
+  static std::vector<Status> store = [] {
+    std::size_t total = 0;
+    for (const User &user : ::users()) {
+      total += user.device_count();
     }
-  }
-  return first;
+    return std::vector<Status>(total);
+  }();
+  return store;
+}
+}  // namespace statuses
+
+Status &Device::status() const {
+  return statuses::for_devices()[status_index_];
+}
+
+Status &User::status() const {
+  return statuses::for_users()[status_index_];
 }
 
 Health User::devices_health() const {
-  if (device_count() == 0) {
-    return Health::Up;
-  }
   for (std::size_t i = 0; i < device_count(); ++i) {
     if (device_at(i).status().health() == Health::Up) {
       return Health::Up;
@@ -486,13 +492,20 @@ Health User::devices_health() const {
   return Health::Down;
 }
 
-User &Interface::user_at(std::size_t index) {
-  return data::users[users_[index]];
+const User &Interface::user_at(std::size_t index) const {
+  return users()[users_[index]];
 }
 
-const User &Interface::user_at(std::size_t index) const {
-  return data::users[users_[index]];
-}
+namespace data {
+std::array<Interface, INTERFACE_COUNT> interfaces{ {
+  Interface(INTERFACE_HARDWARE_CONFIGS[0]),
+  Interface(INTERFACE_HARDWARE_CONFIGS[1]),
+} };
+}  // namespace data
+
+namespace network {
+WiFiClientSecure ssl_client;
+}  // namespace network
 
 // ----------------------------------------------------------------------------
 // E. Supabase backend
@@ -560,29 +573,27 @@ bool parse_protocol(const char *raw, Protocol &out) {
   return true;
 }
 
-bool load_from_supabase() {
+// Must not call users() or anything in namespace statuses: it runs inside
+// users()'s initializer. A failed fetch returns no users (reboot to retry).
+std::vector<User> load_users() {
   JsonDocument response;
   if (!supabase_get_json(
         "users",
         "select=id,name,devices(id,protocol,name)&active=eq.true&order=id&devices.order=id",
         response)) {
-    return false;
+    Log::error("Failed to load users/devices from Supabase");
+    return {};
   }
 
-  std::vector<Device> fresh_devices;
-  std::vector<long long> user_ids;
-  std::vector<std::string> user_names;
-  std::vector<std::vector<std::size_t>> user_device_indices;
-
+  std::vector<User> result;
   const JsonArray rows = response.as<JsonArray>();
-  user_ids.reserve(rows.size());
-  user_names.reserve(rows.size());
-  user_device_indices.reserve(rows.size());
+  result.reserve(rows.size());
+  std::size_t device_total = 0;
 
   for (JsonObject row : rows) {
     const long long user_id = row["id"] | 0LL;
 
-    std::vector<std::size_t> device_indices;
+    std::vector<Device> devices;
     for (JsonObject device_row : row["devices"].as<JsonArray>()) {
       const long long device_id = device_row["id"] | 0LL;
 
@@ -594,36 +605,23 @@ bool load_from_supabase() {
         continue;
       }
 
-      device_indices.push_back(fresh_devices.size());
-      fresh_devices.emplace_back(
-        device_id, protocol, std::string(device_row["name"] | ""));
+      devices.emplace_back(device_id, protocol,
+                           std::string(device_row["name"] | ""),
+                           device_total++);
     }
 
-    user_ids.push_back(user_id);
-    user_names.emplace_back(row["name"] | "");
-    user_device_indices.push_back(std::move(device_indices));
-  }
-
-  const std::size_t device_count = fresh_devices.size();
-  data::devices = std::move(fresh_devices);
-
-  std::vector<User> fresh_users;
-  fresh_users.reserve(user_ids.size());
-  for (std::size_t i = 0; i < user_ids.size(); ++i) {
-    fresh_users.emplace_back(user_ids[i], std::move(user_names[i]),
-                             std::move(user_device_indices[i]));
+    result.emplace_back(user_id, std::string(row["name"] | ""),
+                        std::move(devices), result.size());
   }
 
   Log::info("Fetched %u active users with %u devices",
-            (unsigned)fresh_users.size(), (unsigned)device_count);
-  data::users = std::move(fresh_users);
-
-  for (const User &user : data::users) {
+            (unsigned)result.size(), (unsigned)device_total);
+  for (const User &user : result) {
     Log::info("User %lld (%s): %u device(s)",
               user.id(), user.name().c_str(),
               (unsigned)user.device_count());
   }
-  return true;
+  return result;
 }
 
 // ----------------------------------------------------------------------------
@@ -679,9 +677,7 @@ void setup() {
   network::ssl_client.setTimeout(HTTP_TIMEOUT_MS);
   network::ssl_client.setHandshakeTimeout(SSL_HANDSHAKE_TIMEOUT_S);
 
-  if (!load_from_supabase()) {
-    Log::error("Failed to load users/devices from Supabase");
-  }
+  users();  // First call: fetches users and devices from Supabase.
 
   start_tasks();
 }
