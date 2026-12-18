@@ -63,19 +63,19 @@ constexpr InterfaceSoftwareConfig SHARED_INTERFACE_SOFTWARE_CONFIG = {
   .preambleLength = 8,
 };
 
-constexpr std::chrono::milliseconds MSG_TIMEOUT{ 5000 };
+constexpr std::chrono::milliseconds MESSAGE_TIMEOUT{ 5000 };
 constexpr unsigned int LOAD_SMOOTHING_FACTOR = 10;
 constexpr unsigned int MAX_FAILED_COUNT = 3;
 
-constexpr unsigned int COMM_TASK_STACK_BYTES = 4096;
-constexpr UBaseType_t COMM_TASK_PRIORITY = 2;
-constexpr BaseType_t COMM_TASK_CORE = tskNO_AFFINITY;
-constexpr unsigned int COMM_LOOP_DELAY_MS = 10;
+constexpr unsigned int COMMUNICATION_TASK_STACK_BYTES = 4096;
+constexpr UBaseType_t COMMUNICATION_TASK_PRIORITY = 2;
+constexpr BaseType_t COMMUNICATION_TASK_CORE = tskNO_AFFINITY;
+constexpr unsigned int COMMUNICATION_LOOP_DELAY_MS = 10;
 
-constexpr unsigned int DATA_TASK_STACK_BYTES = 4096;
-constexpr UBaseType_t DATA_TASK_PRIORITY = 1;
-constexpr BaseType_t DATA_TASK_CORE = tskNO_AFFINITY;
-constexpr unsigned int DATA_LOOP_DELAY_MS = 10;
+constexpr unsigned int DATA_CONTROL_TASK_STACK_BYTES = 4096;
+constexpr UBaseType_t DATA_CONTROL_TASK_PRIORITY = 1;
+constexpr BaseType_t DATA_CONTROL_TASK_CORE = tskNO_AFFINITY;
+constexpr unsigned int DATA_CONTROL_LOOP_DELAY_MS = 10;
 
 // ----------------------------------------------------------------------------
 // B. Core services
@@ -296,8 +296,8 @@ public:
     return name_;
   }
 
-  int16_t begin() {
-    return radio_.begin(software_config());
+  int16_t init_radio() {
+    return radio_.begin(effective_software_config());
   }
 
   int16_t send(const Message &message);
@@ -319,7 +319,7 @@ public:
     return software_override_;
   }
 
-  InterfaceSoftwareConfig software_config() const {
+  InterfaceSoftwareConfig effective_software_config() const {
     InterfaceSoftwareConfig config = SHARED_INTERFACE_SOFTWARE_CONFIG;
     software_override_.apply_to(config);
     return config;
@@ -334,12 +334,12 @@ public:
 
   bool message_timed_out() const {
     const auto elapsed = status_.timer_passed();
-    if (elapsed <= MSG_TIMEOUT) {
+    if (elapsed <= MESSAGE_TIMEOUT) {
       return false;
     }
     Log::warn("%s: message timed out (%ld ms elapsed, limit %ld ms)",
               name_.c_str(), (long)elapsed.count(),
-              (long)MSG_TIMEOUT.count());
+              (long)MESSAGE_TIMEOUT.count());
     return true;
   }
 
@@ -447,27 +447,35 @@ int16_t Interface::send(const Message &message) {
 // ----------------------------------------------------------------------------
 
 // Defined in section E.
-std::vector<User> load_users();
+std::vector<User> fetch_active_users_with_devices();
 
 // The users (and their devices) are fetched on the first call. That call must
-// happen after Wi-Fi is connected (setup() does it). The object is a true const.
-const std::vector<User> &users() {
-  static const std::vector<User> instance = load_users();
+// happen after Wi-Fi is connected (init_active_users() does it). The object is
+// a true const.
+const std::vector<User> &active_users() {
+  static const std::vector<User> instance = fetch_active_users_with_devices();
   return instance;
 }
 
+// Runs the one-time Supabase fetch. Call once from setup(), after Wi-Fi is
+// connected.
+void init_active_users() {
+  active_users();
+}
+
 // Status store: one Status per user and one per device, addressed by the
-// status_index each of them carries. Sized once from users() and never resized.
+// status_index each of them carries. Sized once from active_users() and never
+// resized.
 namespace statuses {
-std::vector<Status> &for_users() {
-  static std::vector<Status> store(::users().size());
+std::vector<Status> &user_store() {
+  static std::vector<Status> store(::active_users().size());
   return store;
 }
 
-std::vector<Status> &for_devices() {
+std::vector<Status> &device_store() {
   static std::vector<Status> store = [] {
     std::size_t total = 0;
-    for (const User &user : ::users()) {
+    for (const User &user : ::active_users()) {
       total += user.device_count();
     }
     return std::vector<Status>(total);
@@ -477,11 +485,11 @@ std::vector<Status> &for_devices() {
 }  // namespace statuses
 
 Status &Device::status() const {
-  return statuses::for_devices()[status_index_];
+  return statuses::device_store()[status_index_];
 }
 
 Status &User::status() const {
-  return statuses::for_users()[status_index_];
+  return statuses::user_store()[status_index_];
 }
 
 Health User::devices_health() const {
@@ -494,10 +502,10 @@ Health User::devices_health() const {
 }
 
 const User &Interface::user_at(std::size_t index) const {
-  return users()[users_[index]];
+  return active_users()[users_[index]];
 }
 
-namespace data {
+namespace hardware {
 // Interface is neither copyable nor movable, so each element is constructed
 // in place, one per config entry.
 template<std::size_t... Is>
@@ -508,7 +516,7 @@ std::array<Interface, sizeof...(Is)> make_interfaces(
 
 std::array<Interface, INTERFACE_COUNT> interfaces =
   make_interfaces(std::make_index_sequence<INTERFACE_COUNT>{});
-}  // namespace data
+}  // namespace hardware
 
 namespace network {
 WiFiClientSecure ssl_client;
@@ -518,8 +526,8 @@ WiFiClientSecure ssl_client;
 // E. Supabase backend
 // ----------------------------------------------------------------------------
 
-bool supabase_get_json(const char *table, const String &query,
-                       JsonDocument &response) {
+bool supabase_fetch_json_array(const char *table, const String &query,
+                               JsonDocument &response) {
   const String endpoint =
     String(SUPABASE_URL) + "/rest/v1/" + table + "?" + query;
 
@@ -561,7 +569,7 @@ bool supabase_get_json(const char *table, const String &query,
   return true;
 }
 
-bool parse_protocol(const char *raw, Protocol &out) {
+bool try_parse_protocol(const char *raw, Protocol &out) {
   std::string protocol(raw);
   std::transform(protocol.begin(), protocol.end(), protocol.begin(),
                  [](unsigned char c) {
@@ -580,11 +588,11 @@ bool parse_protocol(const char *raw, Protocol &out) {
   return true;
 }
 
-// Must not call users() or anything in namespace statuses: it runs inside
-// users()'s initializer. A failed fetch returns no users (reboot to retry).
-std::vector<User> load_users() {
+// Must not call active_users() or anything in namespace statuses: it runs inside
+// active_users()'s initializer. A failed fetch returns no users (reboot to retry).
+std::vector<User> fetch_active_users_with_devices() {
   JsonDocument response;
-  if (!supabase_get_json(
+  if (!supabase_fetch_json_array(
         "users",
         "select=id,name,devices(id,protocol,name)&active=eq.true&order=id&devices.order=id",
         response)) {
@@ -605,7 +613,7 @@ std::vector<User> load_users() {
       const long long device_id = device_row["id"] | 0LL;
 
       Protocol protocol;
-      if (!parse_protocol(device_row["protocol"] | "", protocol)) {
+      if (!try_parse_protocol(device_row["protocol"] | "", protocol)) {
         const char *device_name = device_row["name"] | "";
         Log::warn("Skipping device '%s' of user %lld: unknown protocol",
                   device_name, user_id);
@@ -638,30 +646,30 @@ std::vector<User> load_users() {
 void communication_task(void *) {
   for (;;) {
     // TODO: state logging and LoRa activation.
-    vTaskDelay(pdMS_TO_TICKS(COMM_LOOP_DELAY_MS));
+    vTaskDelay(pdMS_TO_TICKS(COMMUNICATION_LOOP_DELAY_MS));
   }
 }
 
 void data_control_task(void *) {
   for (;;) {
     // TODO: load balancing, queuing and device settings.
-    vTaskDelay(pdMS_TO_TICKS(DATA_LOOP_DELAY_MS));
+    vTaskDelay(pdMS_TO_TICKS(DATA_CONTROL_LOOP_DELAY_MS));
   }
 }
 
-void start_tasks() {
+void start_background_tasks() {
   if (xTaskCreatePinnedToCore(communication_task, "communication",
-                              COMM_TASK_STACK_BYTES, nullptr,
-                              COMM_TASK_PRIORITY, nullptr,
-                              COMM_TASK_CORE)
+                              COMMUNICATION_TASK_STACK_BYTES, nullptr,
+                              COMMUNICATION_TASK_PRIORITY, nullptr,
+                              COMMUNICATION_TASK_CORE)
       != pdPASS) {
     Log::error("Failed to start communication task");
   }
 
   if (xTaskCreatePinnedToCore(data_control_task, "data_control",
-                              DATA_TASK_STACK_BYTES, nullptr,
-                              DATA_TASK_PRIORITY, nullptr,
-                              DATA_TASK_CORE)
+                              DATA_CONTROL_TASK_STACK_BYTES, nullptr,
+                              DATA_CONTROL_TASK_PRIORITY, nullptr,
+                              DATA_CONTROL_TASK_CORE)
       != pdPASS) {
     Log::error("Failed to start data control task");
   }
@@ -671,7 +679,7 @@ void setup() {
   Serial.begin(SERIAL_BAUD);
 
   Log::info("Configured %u LoRa interface(s)",
-            (unsigned)data::interfaces.size());
+            (unsigned)hardware::interfaces.size());
 
   Log::info("Connecting to Wi-Fi...");
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
@@ -684,9 +692,9 @@ void setup() {
   network::ssl_client.setTimeout(HTTP_TIMEOUT_MS);
   network::ssl_client.setHandshakeTimeout(SSL_HANDSHAKE_TIMEOUT_S);
 
-  users();  // First call: fetches users and devices from Supabase.
+  init_active_users();
 
-  start_tasks();
+  start_background_tasks();
 }
 
 void loop() {
