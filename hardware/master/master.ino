@@ -19,6 +19,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <iterator>
 #include <optional>
 #include <string>
 #include <utility>
@@ -45,11 +46,11 @@ struct InterfaceHardwareConfig {
   int pin_dio1;
 };
 
-constexpr std::array<InterfaceHardwareConfig, 2> INTERFACE_HARDWARE_CONFIGS{ {
+constexpr InterfaceHardwareConfig INTERFACE_HARDWARE_CONFIGS[] = {
   { "radio_a", 21, 22, 25, 26 },
   { "radio_b", 27, 32, 33, 35 },
-} };
-constexpr std::size_t INTERFACE_COUNT = INTERFACE_HARDWARE_CONFIGS.size();
+};
+constexpr std::size_t INTERFACE_COUNT = std::size(INTERFACE_HARDWARE_CONFIGS);
 
 using InterfaceSoftwareConfig = ConfigLoRa_t;
 
@@ -497,10 +498,16 @@ const User &Interface::user_at(std::size_t index) const {
 }
 
 namespace data {
-std::array<Interface, INTERFACE_COUNT> interfaces{ {
-  Interface(INTERFACE_HARDWARE_CONFIGS[0]),
-  Interface(INTERFACE_HARDWARE_CONFIGS[1]),
-} };
+// Interface is neither copyable nor movable, so each element is constructed
+// in place, one per config entry.
+template<std::size_t... Is>
+std::array<Interface, sizeof...(Is)> make_interfaces(
+  std::index_sequence<Is...>) {
+  return { { Interface(INTERFACE_HARDWARE_CONFIGS[Is])... } };
+}
+
+std::array<Interface, INTERFACE_COUNT> interfaces =
+  make_interfaces(std::make_index_sequence<INTERFACE_COUNT>{});
 }  // namespace data
 
 namespace network {
