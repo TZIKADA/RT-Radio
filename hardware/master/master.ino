@@ -282,13 +282,15 @@ public:
     }
   };
 
-  // `allocation_index` is this interface's row in allocation::table.
+  // `allocation_index` is this interface's row in allocation::table and
+  // `status_index` its slot in the interface status store.
   Interface(const InterfaceHardwareConfig &config,
-            std::size_t allocation_index)
+            std::size_t allocation_index, std::size_t status_index)
     : name_(config.name),
       module_(config.pin_cs, config.pin_dio0, config.pin_rst, config.pin_dio1),
       radio_(&module_),
-      allocation_index_(allocation_index) {}
+      allocation_index_(allocation_index),
+      status_index_(status_index) {}
 
   Interface(const Interface &) = delete;
   Interface &operator=(const Interface &) = delete;
@@ -322,15 +324,10 @@ public:
     return config;
   }
 
-  Status &status() {
-    return status_;
-  }
-  const Status &status() const {
-    return status_;
-  }
+  Status &status() const;
 
   bool message_timed_out() const {
-    const auto elapsed = status_.timer_passed();
+    const auto elapsed = status().timer_passed();
     if (elapsed <= MESSAGE_TIMEOUT) {
       return false;
     }
@@ -345,8 +342,8 @@ private:
   Module module_;
   SX1276 radio_;
   const std::size_t allocation_index_;
+  const std::size_t status_index_;
   SoftwareOverride software_override_{};
-  Status status_{};
 };
 
 // Result of balancing: which users each interface serves.
@@ -434,12 +431,12 @@ int16_t Interface::send(const Message &message) {
   const std::vector<unsigned char> &payload = message.payload();
   const int16_t result = radio_.transmit(payload.data(), payload.size());
   if (result == RADIOLIB_ERR_NONE) {
-    status_.timer_start();
-    status_.success();
+    status().timer_start();
+    status().success();
     Log::info("%s: transmitted %u bytes", name_.c_str(),
               (unsigned)payload.size());
   } else {
-    status_.failed();
+    status().failed();
     Log::error("%s: transmission failed (%d)", name_.c_str(),
                result);
   }
@@ -467,7 +464,7 @@ void init_active_users() {
   active_users();
 }
 
-// Status store: one Status per user and one per device, addressed by the
+// Status store: one Status per user, device and interface, addressed by the
 // status_index each of them carries. Sized once from active_users() and never
 // resized.
 namespace statuses {
@@ -486,7 +483,16 @@ std::vector<Status> &device_store() {
   }();
   return store;
 }
+
+std::array<Status, INTERFACE_COUNT> &interface_store() {
+  static std::array<Status, INTERFACE_COUNT> store;
+  return store;
+}
 }  // namespace statuses
+
+Status &Interface::status() const {
+  return statuses::interface_store()[status_index_];
+}
 
 Status &Device::status() const {
   return statuses::device_store()[status_index_];
@@ -525,7 +531,7 @@ namespace hardware {
 template<std::size_t... Is>
 std::array<Interface, sizeof...(Is)> make_interfaces(
   std::index_sequence<Is...>) {
-  return { { Interface(INTERFACE_HARDWARE_CONFIGS[Is], Is)... } };
+  return { { Interface(INTERFACE_HARDWARE_CONFIGS[Is], Is, Is)... } };
 }
 
 std::array<Interface, INTERFACE_COUNT> interfaces =
