@@ -15,13 +15,13 @@
 #include <array>
 #include <cctype>
 #include <chrono>
-#include <cstdarg>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <iterator>
 #include <optional>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -91,35 +91,30 @@ constexpr std::size_t LOG_BUFFER_SIZE = 256;
 
 class Log {
 public:
-  static void info(const char *fmt, ...) {
-    va_list args;
-    va_start(args, fmt);
-    write(LogLevel::Info, "INFO", fmt, args);
-    va_end(args);
+  template<typename... Args>
+  static void info(const char *fmt, Args... args) {
+    write(LogLevel::Info, "INFO", fmt, args...);
   }
 
-  static void warn(const char *fmt, ...) {
-    va_list args;
-    va_start(args, fmt);
-    write(LogLevel::Warn, "WARN", fmt, args);
-    va_end(args);
+  template<typename... Args>
+  static void warn(const char *fmt, Args... args) {
+    write(LogLevel::Warn, "WARN", fmt, args...);
   }
 
-  static void error(const char *fmt, ...) {
-    va_list args;
-    va_start(args, fmt);
-    write(LogLevel::Error, "ERROR", fmt, args);
-    va_end(args);
+  template<typename... Args>
+  static void error(const char *fmt, Args... args) {
+    write(LogLevel::Error, "ERROR", fmt, args...);
   }
 
 private:
+  template<typename... Args>
   static void write(LogLevel level, const char *tag, const char *fmt,
-                    va_list args) {
+                    Args... args) {
     if (level < LOG_LEVEL) {
       return;
     }
     char buffer[LOG_BUFFER_SIZE];
-    vsnprintf(buffer, sizeof(buffer), fmt, args);
+    snprintf(buffer, sizeof(buffer), fmt, args...);
     Serial.printf("[%s] %s\n", tag, buffer);
   }
 };
@@ -158,10 +153,6 @@ public:
     failed_count_ = 0;
   }
 
-  unsigned int failed_count() const {
-    return failed_count_;
-  }
-
   Health health() const {
     return failed_count_ < MAX_FAILED_COUNT ? Health::Up : Health::Down;
   }
@@ -182,8 +173,8 @@ enum class Protocol {
   RadioLib,
 };
 
-// Device and User are immutable. Their runtime state lives in the status
-// store (section D); each entity keeps a fixed pointer to its own Status.
+// Device, User and Interface keep a fixed pointer to their own Status in the
+// status store (section D), so they stay const while their status changes.
 class Device {
 public:
   Device(long long id, Protocol protocol, std::string name, Status &status)
@@ -204,8 +195,9 @@ public:
     return protocol_;
   }
 
-  // The status is external mutable state, so this is const on the device.
-  Status &status() const;
+  Status &status() const {
+    return *status_;
+  }
 
 private:
   const long long id_;
@@ -214,7 +206,6 @@ private:
   Status *const status_;
 };
 
-// A user owns its devices.
 class User {
 public:
   User(long long id, std::string name, std::vector<Device> devices,
@@ -237,25 +228,30 @@ public:
     return shared_protocol_;
   }
 
-  std::size_t device_count() const {
-    return devices_.size();
+  const std::vector<Device> &devices() const {
+    return devices_;
   }
 
-  const Device &device_at(std::size_t index) const {
-    return devices_[index];
+  Status &status() const {
+    return *status_;
   }
 
-  Status &status() const;
-
-  Health devices_health() const;
+  Health devices_health() const {
+    for (const Device &device : devices_) {
+      if (device.status().health() == Health::Up) {
+        return Health::Up;
+      }
+    }
+    return Health::Down;
+  }
 
 private:
   static std::optional<Protocol> find_shared_protocol(
     const std::vector<Device> &devices) {
-    // Invariant: every User owns at least one supported Device.
+    // Every user has at least one device.
     const Protocol first = devices[0].protocol();
-    for (std::size_t i = 1; i < devices.size(); ++i) {
-      if (devices[i].protocol() != first) {
+    for (const Device &device : devices) {
+      if (device.protocol() != first) {
         return std::nullopt;
       }
     }
@@ -285,31 +281,30 @@ public:
     unsigned int frequency_hz, long long monitor_device_id,
     const std::vector<long long> &ordered_device_ids) {
     payload_.clear();
-
     payload_.reserve(1 + 4 + 8 * (1 + ordered_device_ids.size()));
     payload_.push_back(static_cast<unsigned char>(MessageType::News));
-    append_u32_be(payload_, frequency_hz);
-    append_i64_be(payload_, monitor_device_id);
+    append_be(frequency_hz);
+    append_be(monitor_device_id);
     for (long long device_id : ordered_device_ids) {
-      append_i64_be(payload_, device_id);
+      append_be(device_id);
     }
   }
 
-  // Wakes all of a user's devices. When they share one protocol a single
-  // user-addressed message is enough; otherwise each device is addressed.
+  // Users whose devices share a protocol are woken with one user-addressed
+  // message; otherwise every device is addressed.
   void compose_wakeup(const User &user) {
     const bool address_user = user.shared_protocol().has_value();
 
     payload_.clear();
-    payload_.reserve(2 + 8 * (address_user ? 1 : user.device_count()));
+    payload_.reserve(2 + 8 * (address_user ? 1 : user.devices().size()));
     payload_.push_back(static_cast<unsigned char>(MessageType::Wakeup));
     if (address_user) {
       payload_.push_back(static_cast<unsigned char>(WakeupTarget::User));
-      append_i64_be(payload_, user.id());
+      append_be(user.id());
     } else {
       payload_.push_back(static_cast<unsigned char>(WakeupTarget::Devices));
-      for (std::size_t i = 0; i < user.device_count(); ++i) {
-        append_i64_be(payload_, user.device_at(i).id());
+      for (const Device &device : user.devices()) {
+        append_be(device.id());
       }
     }
   }
@@ -318,26 +313,14 @@ public:
     return payload_;
   }
 
-  void clear() {
-    payload_.clear();
-  }
-
 private:
-  static void append_u32_be(std::vector<unsigned char> &out,
-                            unsigned int value) {
-    for (int shift = 24; shift >= 0; shift -= 8) {
-      out.push_back(static_cast<unsigned char>(value >> shift));
+  template<typename T>
+  void append_be(T value) {
+    const auto bits = static_cast<std::make_unsigned_t<T>>(value);
+    for (int shift = (sizeof(T) - 1) * 8; shift >= 0; shift -= 8) {
+      payload_.push_back(static_cast<unsigned char>(bits >> shift));
     }
   }
-
-  static void append_i64_be(std::vector<unsigned char> &out,
-                            long long value) {
-    const unsigned long long bits = static_cast<unsigned long long>(value);
-    for (int shift = 56; shift >= 0; shift -= 8) {
-      out.push_back(static_cast<unsigned char>(bits >> shift));
-    }
-  }
-
 
   std::vector<unsigned char> payload_{};
 };
@@ -352,24 +335,14 @@ public:
     }
   };
 
-  // `allocation_index` is this interface's row in allocation::table.
-  // The Status reference points into the fixed interface status store.
-  Interface(const InterfaceHardwareConfig &config,
-            std::size_t allocation_index, Status &status)
+  Interface(const InterfaceHardwareConfig &config, Status &status)
     : name_(config.name),
       module_(config.pin_cs, config.pin_dio0, config.pin_rst, config.pin_dio1),
       radio_(&module_),
-      allocation_index_(allocation_index),
       status_(&status) {}
 
   Interface(const Interface &) = delete;
   Interface &operator=(const Interface &) = delete;
-  Interface(Interface &&) = delete;
-  Interface &operator=(Interface &&) = delete;
-
-  const std::string &name() const {
-    return name_;
-  }
 
   int16_t init_radio() {
     return radio_.begin(effective_software_config());
@@ -386,21 +359,17 @@ public:
                 (unsigned)payload.size());
     } else {
       status().failed();
-      Log::error("%s: transmission failed (%d)", name_.c_str(),
-                 result);
+      Log::error("%s: transmission failed (%d)", name_.c_str(), result);
     }
 
     return result;
   }
 
-  // The users served by this interface, as allocated in allocation::table.
-  std::size_t user_count() const;
-  const User &user_at(std::size_t index) const;
+  std::vector<const User *> &users() {
+    return users_;
+  }
 
   SoftwareOverride &software_override() {
-    return software_override_;
-  }
-  const SoftwareOverride &software_override() const {
     return software_override_;
   }
 
@@ -410,7 +379,9 @@ public:
     return config;
   }
 
-  Status &status() const;
+  Status &status() const {
+    return *status_;
+  }
 
   bool message_timed_out() const {
     const auto elapsed = status().timer_passed();
@@ -427,114 +398,32 @@ private:
   const std::string name_;
   Module module_;
   SX1276 radio_;
-  const std::size_t allocation_index_;
   Status *const status_;
+  std::vector<const User *> users_{};
   SoftwareOverride software_override_{};
 };
 
-// Result of balancing: which users each interface serves.
-// table[i] holds the user indices (positions in active_users()) allocated to
-// interface i (its position in hardware::interfaces). Every user belongs to
-// exactly one interface. The single instance is allocation::table.
-//   write: allocation::table[interface_index].push_back(user_index);
-//   read:  through Interface::user_count() / Interface::user_at().
-using AllocationTable = std::array<std::vector<std::size_t>, INTERFACE_COUNT>;
-
-
-
-
 // ----------------------------------------------------------------------------
-// D. Global runtime data
+// D. Global runtime state
 // ----------------------------------------------------------------------------
 
-// Defined in section E.
-std::vector<User> fetch_active_users_with_devices();
-
-// The users (and their devices) are fetched on the first call. That call must
-// happen after Wi-Fi is connected (init_active_users() does it). The object is
-// a true const.
-const std::vector<User> &active_users() {
-  static const std::vector<User> instance = fetch_active_users_with_devices();
-  return instance;
-}
-
-// Runs the one-time Supabase fetch. Call once from setup(), after Wi-Fi is
-// connected.
-void init_active_users() {
-  active_users();
-}
-
-// Status objects live separately from the immutable domain objects. User and
-// device storage is sized exactly once, before entities are constructed; it
-// must never be resized afterward because entities retain pointers into it.
+// Entities keep pointers into these stores, so they are sized once while the
+// users are fetched and never resized afterwards.
 namespace statuses {
-// All runtime status storage is centralized here. User/device storage is sized
-// once during backend initialization; interface storage has a compile-time size.
 std::vector<Status> user_store;
 std::vector<Status> device_store;
 std::array<Status, INTERFACE_COUNT> interface_store;
-
-void initialize(std::size_t user_count, std::size_t device_count) {
-  user_store.resize(user_count);
-  device_store.resize(device_count);
-}
-
-Status &user_at(std::size_t index) {
-  return user_store[index];
-}
-
-Status &device_at(std::size_t index) {
-  return device_store[index];
-}
-
-Status &interface_at(std::size_t index) {
-  return interface_store[index];
-}
 }  // namespace statuses
 
-Status &Interface::status() const {
-  return *status_;
-}
-
-Status &Device::status() const {
-  return *status_;
-}
-
-Status &User::status() const {
-  return *status_;
-}
-
-Health User::devices_health() const {
-  for (std::size_t i = 0; i < device_count(); ++i) {
-    if (device_at(i).status().health() == Health::Up) {
-      return Health::Up;
-    }
-  }
-  return Health::Down;
-}
-
-// The current allocation of users to interfaces. Starts empty; the balancer
-// rewrites it.
-namespace allocation {
-AllocationTable table;
-}  // namespace allocation
-
-std::size_t Interface::user_count() const {
-  return allocation::table[allocation_index_].size();
-}
-
-const User &Interface::user_at(std::size_t index) const {
-  return active_users()[allocation::table[allocation_index_][index]];
-}
+std::vector<User> users;
 
 namespace hardware {
-// Interface is neither copyable nor movable, so each element is constructed
-// in place, one per config entry.
+// Interface cannot be copied or moved, so each one is built in place.
 template<std::size_t... Is>
 std::array<Interface, sizeof...(Is)> make_interfaces(
   std::index_sequence<Is...>) {
-  return { { Interface(INTERFACE_HARDWARE_CONFIGS[Is], Is,
-                       statuses::interface_at(Is))... } };
+  return { { Interface(INTERFACE_HARDWARE_CONFIGS[Is],
+                       statuses::interface_store[Is])... } };
 }
 
 std::array<Interface, INTERFACE_COUNT> interfaces =
@@ -608,61 +497,48 @@ Protocol parse_protocol(const char *raw) {
   return Protocol::RadioLib;
 }
 
-// Runs inside active_users()'s initializer. It initializes the status backing
-// stores before constructing entities, so it must not call active_users().
-// A failed fetch returns no users (reboot to retry).
-std::vector<User> fetch_active_users_with_devices() {
+// A failed fetch leaves users empty (reboot to retry).
+void init_users() {
   JsonDocument response;
   if (!supabase_fetch_json_array(
         "users",
         "select=id,name,devices(id,protocol,name)&active=eq.true&order=id&devices.order=id",
         response)) {
     Log::error("Failed to load users/devices from Supabase");
-    return {};
+    return;
   }
 
   const JsonArray rows = response.as<JsonArray>();
 
-  // Count every device so status storage can be allocated at its final size
-  // before any Device stores a pointer into it.
   std::size_t device_total = 0;
   for (JsonObject row : rows) {
     device_total += row["devices"].as<JsonArray>().size();
   }
+  statuses::user_store.resize(rows.size());
+  statuses::device_store.resize(device_total);
+  users.reserve(rows.size());
 
-  // These vectors must not be resized after pointers are handed to entities.
-  statuses::initialize(rows.size(), device_total);
-
-  std::vector<User> result;
-  result.reserve(rows.size());
   std::size_t next_device_status = 0;
-
   for (JsonObject row : rows) {
-    const long long user_id = row["id"] | 0LL;
-
     std::vector<Device> devices;
     for (JsonObject device_row : row["devices"].as<JsonArray>()) {
-      const long long device_id = device_row["id"] | 0LL;
-
-      const Protocol protocol = parse_protocol(device_row["protocol"] | "");
-
-      devices.emplace_back(device_id, protocol,
+      devices.emplace_back(device_row["id"] | 0LL,
+                           parse_protocol(device_row["protocol"] | ""),
                            std::string(device_row["name"] | ""),
-                           statuses::device_at(next_device_status++));
+                           statuses::device_store[next_device_status++]);
     }
 
-    result.emplace_back(user_id, std::string(row["name"] | ""),
-                        std::move(devices), statuses::user_at(result.size()));
+    users.emplace_back(row["id"] | 0LL, std::string(row["name"] | ""),
+                       std::move(devices), statuses::user_store[users.size()]);
   }
 
-  Log::info("Fetched %u active users with %u devices",
-            (unsigned)result.size(), (unsigned)device_total);
-  for (const User &user : result) {
+  Log::info("Fetched %u users with %u devices",
+            (unsigned)users.size(), (unsigned)device_total);
+  for (const User &user : users) {
     Log::info("User %lld (%s): %u device(s)",
               user.id(), user.name().c_str(),
-              (unsigned)user.device_count());
+              (unsigned)user.devices().size());
   }
-  return result;
 }
 
 // ----------------------------------------------------------------------------
@@ -718,7 +594,7 @@ void setup() {
   network::ssl_client.setTimeout(HTTP_TIMEOUT_MS);
   network::ssl_client.setHandshakeTimeout(SSL_HANDSHAKE_TIMEOUT_S);
 
-  init_active_users();
+  init_users();
 
   start_background_tasks();
 }
