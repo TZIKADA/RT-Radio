@@ -405,8 +405,6 @@ private:
   std::vector<const User *> users_{};
   SoftwareOverride software_override_{};
 };
-}
-;
 
 // ----------------------------------------------------------------------------
 // D. Global runtime state
@@ -487,7 +485,55 @@ public:
     return state_std - table_std > MIN_LOAD_STD_IMPROVEMENT_MS;
   }
 
+  // Allocates the users missing from the table, then moves users from the most
+  // to the least loaded interface for as long as that lowers the standard
+  // deviation of the interface loads.
+  void balance() {
+    std::vector<const User *> unallocated;
+    for (const User &user : users) {
+      if (table_.count(&user) == 0) {
+        unallocated.push_back(&user);
+      }
+    }
+    std::sort(unallocated.begin(), unallocated.end(),
+              [](const User *a, const User *b) {
+                return a->status().load() > b->status().load();
+              });
+    for (const User *user : unallocated) {
+      table_[user] = least_and_most_loaded().first;
+    }
+
+    for (;;) {
+      const auto [least, most] = least_and_most_loaded();
+      const auto gap = allocated_load(*most) - allocated_load(*least);
+
+      // Moving a user of load x helps only if x < gap, and helps most when x
+      // is closest to gap / 2. Both are covered by |gap - 2x| < gap.
+      const User *best = nullptr;
+      auto best_error = gap;
+      for (const auto &[user, interface] : table_) {
+        const auto error = std::chrono::abs(gap - user->status().load() * 2);
+        if (interface == most && error < best_error) {
+          best = user;
+          best_error = error;
+        }
+      }
+      if (best == nullptr) {
+        return;
+      }
+      table_[best] = least;
+    }
+  }
+
 private:
+  std::pair<Interface *, Interface *> least_and_most_loaded() const {
+    return std::minmax_element(
+      hardware::interfaces.begin(), hardware::interfaces.end(),
+      [this](const Interface &a, const Interface &b) {
+        return allocated_load(a) < allocated_load(b);
+      });
+  }
+
   // Standard deviation of the interface loads, in milliseconds.
   template<typename LoadOf>
   static float load_std(LoadOf load_of) {
