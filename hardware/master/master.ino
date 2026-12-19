@@ -22,6 +22,7 @@
 #include <optional>
 #include <string>
 #include <type_traits>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -402,6 +403,8 @@ private:
   std::vector<const User *> users_{};
   SoftwareOverride software_override_{};
 };
+}
+;
 
 // ----------------------------------------------------------------------------
 // D. Global runtime state
@@ -435,7 +438,35 @@ WiFiClientSecure ssl_client;
 }  // namespace network
 
 // ----------------------------------------------------------------------------
-// E. Supabase backend
+// E. Load balancer
+// ----------------------------------------------------------------------------
+
+class LoadBalancer {
+public:
+  void read_state() {
+    table_.clear();
+    for (Interface &interface : hardware::interfaces) {
+      for (const User *user : interface.users()) {
+        table_[user] = &interface;
+      }
+    }
+  }
+
+  void write_state() {
+    for (Interface &interface : hardware::interfaces) {
+      interface.users().clear();
+    }
+    for (const auto &[user, interface] : table_) {
+      interface->users().push_back(user);
+    }
+  }
+
+private:
+  std::unordered_map<const User *, Interface *> table_{};
+};
+
+// ----------------------------------------------------------------------------
+// F. Supabase backend
 // ----------------------------------------------------------------------------
 
 bool supabase_fetch_json_array(const char *table, const String &query,
@@ -542,7 +573,7 @@ void init_users() {
 }
 
 // ----------------------------------------------------------------------------
-// F. Tasks and Arduino entry points
+// G. Tasks and Arduino entry points
 // ----------------------------------------------------------------------------
 
 void communication_task(void *) {
