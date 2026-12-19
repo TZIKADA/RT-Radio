@@ -15,6 +15,7 @@
 #include <array>
 #include <cctype>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -67,6 +68,7 @@ constexpr InterfaceSoftwareConfig SHARED_INTERFACE_SOFTWARE_CONFIG = {
 constexpr std::chrono::milliseconds MESSAGE_TIMEOUT{ 5000 };
 constexpr unsigned int LOAD_SMOOTHING_FACTOR = 10;
 constexpr unsigned int MAX_FAILED_COUNT = 3;
+constexpr float MIN_LOAD_STD_IMPROVEMENT_MS = 100.0f;
 
 constexpr unsigned int COMMUNICATION_TASK_STACK_BYTES = 4096;
 constexpr UBaseType_t COMMUNICATION_TASK_PRIORITY = 2;
@@ -471,7 +473,43 @@ public:
     return total;
   }
 
+  // True when the table spreads load across the interfaces noticeably better
+  // than the current state does.
+  bool is_improvement() const {
+    const float state_std = load_std(
+      [](const Interface &interface) {
+        return interface.status().load();
+      });
+    const float table_std = load_std(
+      [this](const Interface &interface) {
+        return allocated_load(interface);
+      });
+    return state_std - table_std > MIN_LOAD_STD_IMPROVEMENT_MS;
+  }
+
 private:
+  // Standard deviation of the interface loads, in milliseconds.
+  template<typename LoadOf>
+  static float load_std(LoadOf load_of) {
+    std::array<float, INTERFACE_COUNT> loads{};
+    std::size_t next = 0;
+    for (const Interface &interface : hardware::interfaces) {
+      loads[next++] = load_of(interface).count();
+    }
+
+    float mean = 0;
+    for (float load : loads) {
+      mean += load;
+    }
+    mean /= loads.size();
+
+    float variance = 0;
+    for (float load : loads) {
+      variance += (load - mean) * (load - mean);
+    }
+    return std::sqrt(variance / loads.size());
+  }
+
   std::unordered_map<const User *, Interface *> table_{};
 };
 
