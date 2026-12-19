@@ -461,6 +461,16 @@ public:
     }
   }
 
+  std::chrono::milliseconds allocated_load(const Interface &interface) const {
+    std::chrono::milliseconds total{};
+    for (const auto &[user, allocated_interface] : table_) {
+      if (allocated_interface == &interface) {
+        total += user->status().load();
+      }
+    }
+    return total;
+  }
+
 private:
   std::unordered_map<const User *, Interface *> table_{};
 };
