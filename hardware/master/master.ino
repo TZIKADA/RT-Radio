@@ -21,6 +21,7 @@
 #include <cstdio>
 #include <iterator>
 #include <optional>
+#include <queue>
 #include <string>
 #include <type_traits>
 #include <unordered_map>
@@ -65,7 +66,6 @@ constexpr InterfaceSoftwareConfig SHARED_INTERFACE_SOFTWARE_CONFIG = {
   .preambleLength = 8,
 };
 
-constexpr std::chrono::milliseconds MESSAGE_TIMEOUT{ 5000 };
 constexpr unsigned int LOAD_SMOOTHING_FACTOR = 10;
 constexpr unsigned int MAX_FAILED_COUNT = 3;
 constexpr float MIN_LOAD_STD_IMPROVEMENT_MS = 100.0f;
@@ -351,26 +351,34 @@ public:
     return radio_.begin(effective_software_config());
   }
 
-  int16_t send(const Message &message) {
-    const std::vector<unsigned char> &payload = message.payload();
-    const int16_t result = radio_.transmit(payload.data(), payload.size());
-
-    if (result == RADIOLIB_ERR_NONE) {
-      status().timer_start();
-      status().success();
-      Log::info("%s: transmitted %u bytes", name_.c_str(),
-                (unsigned)payload.size());
-    } else {
-      status().failed();
-      Log::error("%s: transmission failed (%d)", name_.c_str(), result);
-    }
-
-    return result;
+  void enqueue(Message message) {
+    queue_.push(std::move(message));
   }
 
-  std::vector<const User *> &users() {
+  void send() {
+    while (!queue_.empty()) {
+      const std::vector<unsigned char> &payload = queue_.front().payload();
+      const int16_t result = radio_.transmit(payload.data(), payload.size());
+
+      if (result == RADIOLIB_ERR_NONE) {
+        status().success();
+        Log::info("%s: transmitted %u bytes", name_.c_str(),
+                  (unsigned)payload.size());
+      } else {
+        status().failed();
+        Log::error("%s: transmission failed (%d)", name_.c_str(), result);
+      }
+      queue_.pop();
+    }
+  }
+
+  const std::vector<const User *> &users() const {
     return users_;
   }
+
+  // Makes users() follow allocation::table, keeping the order of the users
+  // that stay. Returns whether anything changed.
+  bool apply_allocation();
 
   SoftwareOverride &software_override() {
     return software_override_;
@@ -386,23 +394,13 @@ public:
     return *status_;
   }
 
-  bool message_timed_out() const {
-    const auto elapsed = status().timer_passed();
-    if (elapsed <= MESSAGE_TIMEOUT) {
-      return false;
-    }
-    Log::warn("%s: message timed out (%ld ms elapsed, limit %ld ms)",
-              name_.c_str(), (long)elapsed.count(),
-              (long)MESSAGE_TIMEOUT.count());
-    return true;
-  }
-
 private:
   const std::string name_;
   Module module_;
   SX1276 radio_;
   Status *const status_;
   std::vector<const User *> users_{};
+  std::queue<Message> queue_{};
   SoftwareOverride software_override_{};
 };
 
@@ -419,6 +417,31 @@ std::array<Status, INTERFACE_COUNT> interface_store;
 }  // namespace statuses
 
 std::vector<User> users;
+
+namespace allocation {
+std::unordered_map<const User *, Interface *> table;
+}  // namespace allocation
+
+bool Interface::apply_allocation() {
+  const auto stays = [this](const User *user) {
+    const auto allocated = allocation::table.find(user);
+    return allocated != allocation::table.end() && allocated->second == this;
+  };
+
+  const auto kept_end =
+    std::stable_partition(users_.begin(), users_.end(), stays);
+  bool changed = kept_end != users_.end();
+  users_.erase(kept_end, users_.end());
+
+  for (const auto &[user, interface] : allocation::table) {
+    if (interface == this
+        && std::find(users_.begin(), users_.end(), user) == users_.end()) {
+      users_.push_back(user);
+      changed = true;
+    }
+  }
+  return changed;
+}
 
 namespace hardware {
 // Interface cannot be copied or moved, so each one is built in place.
@@ -443,22 +466,24 @@ WiFiClientSecure ssl_client;
 
 class LoadBalancer {
 public:
-  void read_state() {
-    table_.clear();
-    for (Interface &interface : hardware::interfaces) {
-      for (const User *user : interface.users()) {
-        table_[user] = &interface;
-      }
+  // Rebalances a private copy of the global allocation and publishes it only
+  // if it is an improvement. Returns whether it was published.
+  bool rebalance() {
+    read_state();
+    balance();
+    if (!is_improvement()) {
+      return false;
     }
+    write_state();
+    return true;
+  }
+
+  void read_state() {
+    table_ = allocation::table;
   }
 
   void write_state() {
-    for (Interface &interface : hardware::interfaces) {
-      interface.users().clear();
-    }
-    for (const auto &[user, interface] : table_) {
-      interface->users().push_back(user);
-    }
+    allocation::table = table_;
   }
 
   std::chrono::milliseconds allocated_load(const Interface &interface) const {
@@ -471,9 +496,19 @@ public:
     return total;
   }
 
-  // True when the table spreads load across the interfaces noticeably better
-  // than the current state does.
+  // True when the table pulls a user off the news channel (the first
+  // interface), or spreads load across the interfaces noticeably better than
+  // the current state does.
   bool is_improvement() const {
+    const Interface *news_channel = &hardware::interfaces.front();
+    for (const auto &[user, interface] : table_) {
+      const auto previous = allocation::table.find(user);
+      if (previous != allocation::table.end()
+          && previous->second == news_channel && interface != news_channel) {
+        return true;
+      }
+    }
+
     const float state_std = load_std(
       [](const Interface &interface) {
         return interface.status().load();
