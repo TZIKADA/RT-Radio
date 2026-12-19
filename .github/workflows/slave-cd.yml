@@ -1,4 +1,4 @@
-name: Slave Header Release
+name: Slave CD
 
 # Each folder in hardware/slaves/ is an Arduino library. Bump `version=` in its
 # library.properties to release it: once Slave CI passes on a push to main, a
