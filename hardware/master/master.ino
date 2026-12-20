@@ -469,7 +469,8 @@ private:
 namespace statuses {
 std::vector<Status> user_store;
 std::vector<Status> device_store;
-std::array<Status, INTERFACE_COUNT> interface_store;
+std::array<Status, ADVERTISER_INTERFACE_COUNT> advertiser_interface_store;
+std::array<Status, MANAGER_INTERFACE_COUNT> manager_interface_store;
 }  // namespace statuses
 
 std::vector<User> users;
@@ -480,17 +481,24 @@ std::unordered_map<const User *, Interface *> table;
 
 namespace hardware {
 // Interface cannot be copied or moved, so each one is built in place.
-template<std::size_t... Is>
-std::array<Interface, sizeof...(Is)> make_interfaces(
-  std::index_sequence<Is...>) {
-  return { { Interface(INTERFACE_HARDWARE_CONFIGS[Is],
-                       statuses::interface_store[Is])... } };
+template<std::size_t N, std::size_t... Is>
+std::array<Interface, N> make_interfaces(
+  const InterfaceHardwareConfig (&configs)[N],
+  std::array<Status, N> &stores, std::index_sequence<Is...>) {
+  return { { Interface(configs[Is], stores[Is])... } };
 }
 
-std::array<Interface, INTERFACE_COUNT> interfaces =
-  make_interfaces(std::make_index_sequence<INTERFACE_COUNT>{});
+std::array<Interface, ADVERTISER_INTERFACE_COUNT> advertiser_interfaces =
+  make_interfaces(ADVERTISER_INTERFACE_HARDWARE_CONFIGS,
+                  statuses::advertiser_interface_store,
+                  std::make_index_sequence<ADVERTISER_INTERFACE_COUNT>{});
 
-Interface *const news_channel = &interfaces.front();
+std::array<Interface, MANAGER_INTERFACE_COUNT> manager_interfaces =
+  make_interfaces(MANAGER_INTERFACE_HARDWARE_CONFIGS,
+                  statuses::manager_interface_store,
+                  std::make_index_sequence<MANAGER_INTERFACE_COUNT>{});
+
+Interface *const news_channel = &advertiser_interfaces.front();
 }  // namespace hardware
 
 namespace network {
