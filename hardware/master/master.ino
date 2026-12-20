@@ -52,8 +52,11 @@ struct InterfaceHardwareConfig {
 constexpr InterfaceHardwareConfig INTERFACE_HARDWARE_CONFIGS[] = {
   { "radio_a", 21, 22, 25, 26 },
   { "radio_b", 27, 32, 33, 35 },
+  { "radio_c", 4, 13, 14, 34 },
 };
 constexpr std::size_t INTERFACE_COUNT = std::size(INTERFACE_HARDWARE_CONFIGS);
+static_assert(INTERFACE_COUNT >= 2,
+              "The first interface is the news channel; at least one more is needed.");
 
 using InterfaceSoftwareConfig = ConfigLoRa_t;
 
@@ -68,6 +71,7 @@ constexpr InterfaceSoftwareConfig SHARED_INTERFACE_SOFTWARE_CONFIG = {
 
 constexpr unsigned int LOAD_SMOOTHING_FACTOR = 10;
 constexpr unsigned int MAX_FAILED_COUNT = 3;
+constexpr std::chrono::milliseconds RESPONSE_TIMEOUT{ 5000 };
 constexpr float MIN_LOAD_STD_IMPROVEMENT_MS = 100.0f;
 
 constexpr unsigned int COMMUNICATION_TASK_STACK_BYTES = 4096;
@@ -127,16 +131,29 @@ enum class Health {
   Down,
 };
 
-// Tracks the timing, smoothed load and failure state of one entity.
+// Tracks the response timer, smoothed load and failure state of one entity.
+// A stopped timer is ignored: it reads zero, never times out and adds nothing
+// to the load.
 class Status {
 public:
   void timer_start() {
     start_time_ = std::chrono::steady_clock::now();
   }
 
+  void timer_stop() {
+    start_time_.reset();
+  }
+
   std::chrono::milliseconds timer_passed() const {
+    if (!start_time_) {
+      return std::chrono::milliseconds::zero();
+    }
     return std::chrono::duration_cast<std::chrono::milliseconds>(
-      std::chrono::steady_clock::now() - start_time_);
+      std::chrono::steady_clock::now() - *start_time_);
+  }
+
+  bool timed_out() const {
+    return start_time_ && timer_passed() > RESPONSE_TIMEOUT;
   }
 
   std::chrono::milliseconds load() const {
@@ -144,6 +161,9 @@ public:
   }
 
   void update_load() {
+    if (!start_time_) {
+      return;
+    }
     load_ = (load_ * LOAD_SMOOTHING_FACTOR + timer_passed())
             / (LOAD_SMOOTHING_FACTOR + 1);
   }
@@ -161,7 +181,7 @@ public:
   }
 
 private:
-  std::chrono::steady_clock::time_point start_time_{};
+  std::optional<std::chrono::steady_clock::time_point> start_time_{};
   std::chrono::milliseconds load_{};
   unsigned int failed_count_ = 0;
 };
@@ -351,8 +371,23 @@ public:
     return radio_.begin(effective_software_config());
   }
 
-  void enqueue(Message message) {
-    queue_.push(std::move(message));
+  void enqueue_wakeup(const User &user) {
+    queue_.emplace();
+    queue_.back().compose_wakeup(user);
+  }
+
+  // Announces this interface's frequency and the devices of its users, in
+  // line order.
+  void enqueue_news(long long monitor_device_id) {
+    std::vector<long long> device_ids;
+    for (const User *user : users_) {
+      for (const Device &device : user->devices()) {
+        device_ids.push_back(device.id());
+      }
+    }
+    queue_.emplace();
+    queue_.back().compose_news(software_override_.frequency_hz,
+                               monitor_device_id, device_ids);
   }
 
   void send() {
@@ -376,9 +411,27 @@ public:
     return users_;
   }
 
+  // Moves to the next user in line, wrapping at the end. Returns nullptr when
+  // there are no users.
+  const User *next_user() {
+    if (users_.empty()) {
+      return nullptr;
+    }
+    current_user_ = (current_user_ + 1) % users_.size();
+    return users_[current_user_];
+  }
+
   // Makes users() follow allocation::table, keeping the order of the users
-  // that stay. Returns whether anything changed.
+  // that stay. This happens at the end of the line, so afterwards the current
+  // user is the last one and next_user() starts over at the first. Returns
+  // whether anything changed.
   bool apply_allocation();
+
+  // Moves a user of this interface to the end of the news channel's line, in
+  // allocation::table and in both users() lists. The current user stays valid:
+  // when the removed user is at or before it, it steps back one so that
+  // next_user() still returns the user that followed.
+  void move_to_news_channel(const User &user);
 
   SoftwareOverride &software_override() {
     return software_override_;
@@ -400,6 +453,7 @@ private:
   SX1276 radio_;
   Status *const status_;
   std::vector<const User *> users_{};
+  std::size_t current_user_ = 0;
   std::queue<Message> queue_{};
   SoftwareOverride software_override_{};
 };
@@ -440,6 +494,8 @@ bool Interface::apply_allocation() {
       changed = true;
     }
   }
+
+  current_user_ = users_.empty() ? 0 : users_.size() - 1;
   return changed;
 }
 
@@ -454,7 +510,21 @@ std::array<Interface, sizeof...(Is)> make_interfaces(
 
 std::array<Interface, INTERFACE_COUNT> interfaces =
   make_interfaces(std::make_index_sequence<INTERFACE_COUNT>{});
+
+Interface *const news_channel = &interfaces.front();
 }  // namespace hardware
+
+void Interface::move_to_news_channel(const User &user) {
+  allocation::table[&user] = hardware::news_channel;
+  hardware::news_channel->users_.push_back(&user);
+
+  const auto position = static_cast<std::size_t>(
+    std::find(users_.begin(), users_.end(), &user) - users_.begin());
+  users_.erase(users_.begin() + position);
+  if (position <= current_user_ && !users_.empty()) {
+    current_user_ = (current_user_ + users_.size() - 1) % users_.size();
+  }
+}
 
 namespace network {
 WiFiClientSecure ssl_client;
@@ -496,17 +566,17 @@ public:
     return total;
   }
 
-  // True when the table pulls a user off the news channel (the first
-  // interface), or spreads load across the interfaces noticeably better than
-  // the current state does.
+  // True when the global allocation still has users on the news channel, which
+  // the table always empties, or when the table spreads load across the
+  // interfaces noticeably better than the current state does.
   bool is_improvement() const {
-    const Interface *news_channel = &hardware::interfaces.front();
-    for (const auto &[user, interface] : table_) {
-      const auto previous = allocation::table.find(user);
-      if (previous != allocation::table.end()
-          && previous->second == news_channel && interface != news_channel) {
-        return true;
-      }
+    const bool news_channel_used = std::any_of(
+      allocation::table.begin(), allocation::table.end(),
+      [](const auto &entry) {
+        return entry.second == hardware::news_channel;
+      });
+    if (news_channel_used) {
+      return true;
     }
 
     const float state_std = load_std(
@@ -520,13 +590,16 @@ public:
     return state_std - table_std > MIN_LOAD_STD_IMPROVEMENT_MS;
   }
 
-  // Allocates the users missing from the table, then moves users from the most
-  // to the least loaded interface for as long as that lowers the standard
+  // The news channel carries no users, so this places every user that is
+  // missing from the table or on the news channel, then moves users from the
+  // most to the least loaded interface for as long as that lowers the standard
   // deviation of the interface loads.
   void balance() {
     std::vector<const User *> unallocated;
     for (const User &user : users) {
-      if (table_.count(&user) == 0) {
+      const auto allocated = table_.find(&user);
+      if (allocated == table_.end()
+          || allocated->second == hardware::news_channel) {
         unallocated.push_back(&user);
       }
     }
@@ -561,21 +634,24 @@ public:
   }
 
 private:
+  // Every interface except the news channel (the first one).
   std::pair<Interface *, Interface *> least_and_most_loaded() const {
     return std::minmax_element(
-      hardware::interfaces.begin(), hardware::interfaces.end(),
+      hardware::interfaces.begin() + 1, hardware::interfaces.end(),
       [this](const Interface &a, const Interface &b) {
         return allocated_load(a) < allocated_load(b);
       });
   }
 
-  // Standard deviation of the interface loads, in milliseconds.
+  // Standard deviation of the loads of every interface except the news
+  // channel, in milliseconds.
   template<typename LoadOf>
   static float load_std(LoadOf load_of) {
-    std::array<float, INTERFACE_COUNT> loads{};
+    std::array<float, INTERFACE_COUNT - 1> loads{};
     std::size_t next = 0;
-    for (const Interface &interface : hardware::interfaces) {
-      loads[next++] = load_of(interface).count();
+    for (auto interface = hardware::interfaces.begin() + 1;
+         interface != hardware::interfaces.end(); ++interface) {
+      loads[next++] = load_of(*interface).count();
     }
 
     float mean = 0;
