@@ -126,34 +126,20 @@ private:
   }
 };
 
-enum class Health {
-  Up,
-  Down,
-};
-
 // Tracks the response timer, smoothed load and failure state of one entity.
-// A stopped timer is ignored: it reads zero, never times out and adds nothing
-// to the load.
 class Status {
 public:
   void timer_start() {
     start_time_ = std::chrono::steady_clock::now();
   }
 
-  void timer_stop() {
-    start_time_.reset();
-  }
-
   std::chrono::milliseconds timer_passed() const {
-    if (!start_time_) {
-      return std::chrono::milliseconds::zero();
-    }
     return std::chrono::duration_cast<std::chrono::milliseconds>(
-      std::chrono::steady_clock::now() - *start_time_);
+      std::chrono::steady_clock::now() - start_time_);
   }
 
   bool timed_out() const {
-    return start_time_ && timer_passed() > RESPONSE_TIMEOUT;
+    return timer_passed() > RESPONSE_TIMEOUT;
   }
 
   std::chrono::milliseconds load() const {
@@ -161,9 +147,6 @@ public:
   }
 
   void update_load() {
-    if (!start_time_) {
-      return;
-    }
     load_ = (load_ * LOAD_SMOOTHING_FACTOR + timer_passed())
             / (LOAD_SMOOTHING_FACTOR + 1);
   }
@@ -172,16 +155,16 @@ public:
     ++failed_count_;
   }
 
-  void success() {
+  void reset_fails() {
     failed_count_ = 0;
   }
 
-  Health health() const {
-    return failed_count_ < MAX_FAILED_COUNT ? Health::Up : Health::Down;
+  bool is_up() const {
+    return failed_count_ < MAX_FAILED_COUNT;
   }
 
 private:
-  std::optional<std::chrono::steady_clock::time_point> start_time_{};
+  std::chrono::steady_clock::time_point start_time_{};
   std::chrono::milliseconds load_{};
   unsigned int failed_count_ = 0;
 };
@@ -259,13 +242,12 @@ public:
     return *status_;
   }
 
-  Health devices_health() const {
-    for (const Device &device : devices_) {
-      if (device.status().health() == Health::Up) {
-        return Health::Up;
-      }
-    }
-    return Health::Down;
+  bool any_device_up() const {
+    return std::any_of(
+      devices_.begin(), devices_.end(),
+      [](const Device &device) {
+        return device.status().is_up();
+      });
   }
 
 private:
@@ -396,7 +378,7 @@ public:
       const int16_t result = radio_.transmit(payload.data(), payload.size());
 
       if (result == RADIOLIB_ERR_NONE) {
-        status().success();
+        status().reset_fails();
         Log::info("%s: transmitted %u bytes", name_.c_str(),
                   (unsigned)payload.size());
       } else {
@@ -437,17 +419,17 @@ public:
     return software_override_;
   }
 
+  Status &status() const {
+    return *status_;
+  }
+
+private:
   InterfaceSoftwareConfig effective_software_config() const {
     InterfaceSoftwareConfig config = SHARED_INTERFACE_SOFTWARE_CONFIG;
     software_override_.apply_to(config);
     return config;
   }
 
-  Status &status() const {
-    return *status_;
-  }
-
-private:
   const std::string name_;
   Module module_;
   SX1276 radio_;
@@ -476,6 +458,26 @@ namespace allocation {
 std::unordered_map<const User *, Interface *> table;
 }  // namespace allocation
 
+namespace hardware {
+// Interface cannot be copied or moved, so each one is built in place.
+template<std::size_t... Is>
+std::array<Interface, sizeof...(Is)> make_interfaces(
+  std::index_sequence<Is...>) {
+  return { { Interface(INTERFACE_HARDWARE_CONFIGS[Is],
+                       statuses::interface_store[Is])... } };
+}
+
+std::array<Interface, INTERFACE_COUNT> interfaces =
+  make_interfaces(std::make_index_sequence<INTERFACE_COUNT>{});
+
+Interface *const news_channel = &interfaces.front();
+}  // namespace hardware
+
+namespace network {
+WiFiClientSecure ssl_client;
+}  // namespace network
+
+// Defined here because they use the globals above.
 bool Interface::apply_allocation() {
   const auto stays = [this](const User *user) {
     const auto allocated = allocation::table.find(user);
@@ -499,21 +501,6 @@ bool Interface::apply_allocation() {
   return changed;
 }
 
-namespace hardware {
-// Interface cannot be copied or moved, so each one is built in place.
-template<std::size_t... Is>
-std::array<Interface, sizeof...(Is)> make_interfaces(
-  std::index_sequence<Is...>) {
-  return { { Interface(INTERFACE_HARDWARE_CONFIGS[Is],
-                       statuses::interface_store[Is])... } };
-}
-
-std::array<Interface, INTERFACE_COUNT> interfaces =
-  make_interfaces(std::make_index_sequence<INTERFACE_COUNT>{});
-
-Interface *const news_channel = &interfaces.front();
-}  // namespace hardware
-
 void Interface::move_to_news_channel(const User &user) {
   allocation::table[&user] = hardware::news_channel;
   hardware::news_channel->users_.push_back(&user);
@@ -525,10 +512,6 @@ void Interface::move_to_news_channel(const User &user) {
     current_user_ = (current_user_ + users_.size() - 1) % users_.size();
   }
 }
-
-namespace network {
-WiFiClientSecure ssl_client;
-}  // namespace network
 
 // ----------------------------------------------------------------------------
 // E. Load balancer
@@ -548,6 +531,7 @@ public:
     return true;
   }
 
+private:
   void read_state() {
     table_ = allocation::table;
   }
@@ -633,7 +617,6 @@ public:
     }
   }
 
-private:
   // Every interface except the news channel (the first one).
   std::pair<Interface *, Interface *> least_and_most_loaded() const {
     return std::minmax_element(
