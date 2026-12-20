@@ -55,15 +55,19 @@ struct InterfaceHardwareConfig {
   int pin_dio1;
 };
 
-constexpr InterfaceHardwareConfig INTERFACE_HARDWARE_CONFIGS[] = {
+constexpr InterfaceHardwareConfig ADVERTISER_INTERFACE_HARDWARE_CONFIGS[] = {
   { "radio_a", 21, 22, 25, 26 },
+};
+constexpr InterfaceHardwareConfig MANAGER_INTERFACE_HARDWARE_CONFIGS[] = {
   { "radio_b", 27, 32, 33, 35 },
   { "radio_c", 4, 13, 14, 34 },
 };
-constexpr std::size_t INTERFACE_COUNT = std::size(INTERFACE_HARDWARE_CONFIGS);
-static_assert(INTERFACE_COUNT >= 2,
-              "The first interface is the news channel; at least one more is "
-              "needed.");
+constexpr std::size_t ADVERTISER_INTERFACE_COUNT =
+  std::size(ADVERTISER_INTERFACE_HARDWARE_CONFIGS);
+constexpr std::size_t MANAGER_INTERFACE_COUNT =
+  std::size(MANAGER_INTERFACE_HARDWARE_CONFIGS);
+static_assert(ADVERTISER_INTERFACE_COUNT >= 1 && MANAGER_INTERFACE_COUNT >= 1,
+              "At least one advertiser and one manager interface are needed.");
 
 using InterfaceSoftwareConfig = ConfigLoRa_t;
 
