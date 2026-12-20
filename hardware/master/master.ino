@@ -414,11 +414,6 @@ public:
   // Returns the channel selected by users_: management when set, news otherwise.
   const std::vector<const User *> &users() const;
 
-  void set_users_index(std::optional<std::size_t> index) {
-    users_ = index;
-    current_user_ = 0;
-  }
-
   const std::optional<std::size_t> &users_index() const {
     return users_;
   }
@@ -433,16 +428,6 @@ public:
     current_user_ = (current_user_ + 1) % current_channel.size();
     return current_channel[current_user_];
   }
-
-  // Makes users() follow allocation::table, keeping the order of the users
-  // that stay. Runs at the end of the line, so it leaves the current user last
-  // and next_user() starts over at the first. Returns whether anything changed.
-  bool apply_allocation();
-
-  // Moves a user of this interface to the end of the news channel's line, in
-  // allocation::table and in both users() lists. next_user() still returns the
-  // user that followed the removed one.
-  void move_to_news_channel(const User &user);
 
   SoftwareOverride &software_override() {
     return software_override_;
@@ -522,42 +507,6 @@ Interface *const news_channel = &advertiser_interfaces.front();
 namespace network {
 WiFiClientSecure ssl_client;
 }  // namespace network
-
-// Defined here because they use the globals above.
-bool Interface::apply_allocation() {
-  const auto stays = [this](const User *user) {
-    const auto allocated = allocation::table.find(user);
-    return allocated != allocation::table.end() && allocated->second == this;
-  };
-
-  const auto kept_end =
-    std::stable_partition(users_.begin(), users_.end(), stays);
-  bool changed = kept_end != users_.end();
-  users_.erase(kept_end, users_.end());
-
-  for (const auto &[user, interface] : allocation::table) {
-    if (interface == this
-        && std::find(users_.begin(), users_.end(), user) == users_.end()) {
-      users_.push_back(user);
-      changed = true;
-    }
-  }
-
-  current_user_ = users_.empty() ? 0 : users_.size() - 1;
-  return changed;
-}
-
-void Interface::move_to_news_channel(const User &user) {
-  allocation::table[&user] = hardware::news_channel;
-  hardware::news_channel->users_.push_back(&user);
-
-  const auto removed = std::find(users_.begin(), users_.end(), &user);
-  const auto position = static_cast<std::size_t>(removed - users_.begin());
-  users_.erase(removed);
-  if (position <= current_user_ && !users_.empty()) {
-    current_user_ = (current_user_ + users_.size() - 1) % users_.size();
-  }
-}
 
 // ----------------------------------------------------------------------------
 // E. Load balancer
