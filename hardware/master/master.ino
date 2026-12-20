@@ -411,18 +411,27 @@ public:
     }
   }
 
-  const std::vector<const User *> &users() const {
+  // Returns the channel selected by users_: management when set, news otherwise.
+  const std::vector<const User *> &users() const;
+
+  void set_users_index(std::optional<std::size_t> index) {
+    users_ = index;
+    current_user_ = 0;
+  }
+
+  const std::optional<std::size_t> &users_index() const {
     return users_;
   }
 
-  // Moves to the next user in line, wrapping at the end. Returns nullptr when
-  // there are no users.
+  // Moves to the next user in the current channel, wrapping at the end.
+  // Returns nullptr when the channel has no users.
   const User *next_user() {
-    if (users_.empty()) {
+    const auto &current_channel = users();
+    if (current_channel.empty()) {
       return nullptr;
     }
-    current_user_ = (current_user_ + 1) % users_.size();
-    return users_[current_user_];
+    current_user_ = (current_user_ + 1) % current_channel.size();
+    return current_channel[current_user_];
   }
 
   // Makes users() follow allocation::table, keeping the order of the users
@@ -454,7 +463,7 @@ private:
   Module module_;
   SX1276 radio_;
   Status *const status_;
-  std::vector<const User *> users_{};
+  const std::optional<std::vector<const User *> *const> users_{};
   std::size_t current_user_ = 0;
   std::queue<Message> queue_{};
   SoftwareOverride software_override_{};
@@ -480,6 +489,13 @@ using Channel = std::vector<const User *>;
 Channel news_channel{};
 std::array<Channel, MANAGER_INTERFACE_COUNT> management_channels{};
 }  // namespace channels
+
+const std::vector<const User *> &Interface::users() const {
+  if (users_.has_value()) {
+    return channels::management_channels[*users_];
+  }
+  return channels::news_channel;
+}
 
 namespace hardware {
 // Interface cannot be copied or moved, so each one is built in place.
