@@ -55,15 +55,33 @@ struct InterfaceHardwareConfig {
   int pin_dio1;
 };
 
-constexpr InterfaceHardwareConfig INTERFACE_HARDWARE_CONFIGS[] = {
+constexpr InterfaceHardwareConfig NEWS_INTERFACE_HARDWARE_CONFIGS[] = {
   { "radio_a", 21, 22, 25, 26 },
+};
+constexpr InterfaceHardwareConfig MANAGED_INTERFACE_HARDWARE_CONFIGS[] = {
   { "radio_b", 27, 32, 33, 35 },
   { "radio_c", 4, 13, 14, 34 },
 };
-constexpr std::size_t INTERFACE_COUNT = std::size(INTERFACE_HARDWARE_CONFIGS);
-static_assert(INTERFACE_COUNT >= 2,
-              "The first interface is the news channel; at least one more is "
-              "needed.");
+constexpr std::size_t NEWS_INTERFACE_COUNT =
+  std::size(NEWS_INTERFACE_HARDWARE_CONFIGS);
+constexpr std::size_t MANAGED_INTERFACE_COUNT =
+  std::size(MANAGED_INTERFACE_HARDWARE_CONFIGS);
+static_assert(NEWS_INTERFACE_COUNT >= 1 && MANAGED_INTERFACE_COUNT >= 1,
+              "At least one news and one managed interface are needed.");
+
+// The first frequency of each list is the default of its interfaces. News
+// interfaces step through the news list; managed interfaces step to the next
+// managed frequency when they notice errors.
+constexpr uint32_t NEWS_FREQUENCIES_HZ[] = { 868100000, 868300000, 868500000 };
+constexpr uint32_t MANAGED_FREQUENCIES_HZ[] = {
+  867100000,
+  867300000,
+  867500000,
+  867700000,
+};
+static_assert(std::size(NEWS_FREQUENCIES_HZ) >= 1
+                && std::size(MANAGED_FREQUENCIES_HZ) >= 1,
+              "Both frequency lists need at least one frequency.");
 
 using InterfaceSoftwareConfig = ConfigLoRa_t;
 
@@ -358,11 +376,18 @@ public:
     }
   };
 
-  Interface(const InterfaceHardwareConfig &config, Status &status)
+  // Starts on the first frequency of the given list.
+  template<std::size_t N>
+  Interface(const InterfaceHardwareConfig &config, Status &status,
+            const uint32_t (&frequencies)[N], bool news)
     : name_(config.name),
       module_(config.pin_cs, config.pin_dio0, config.pin_rst, config.pin_dio1),
       radio_(&module_),
-      status_(&status) {}
+      status_(&status),
+      news_(news),
+      frequencies_(std::begin(frequencies), std::end(frequencies)) {
+    software_override_.frequency_hz = frequencies_.front();
+  }
 
   Interface(const Interface &) = delete;
   Interface &operator=(const Interface &) = delete;
@@ -426,13 +451,25 @@ public:
   // and next_user() starts over at the first. Returns whether anything changed.
   bool apply_allocation();
 
-  // Moves a user of this interface to the end of the news channel's line, in
-  // allocation::table and in both users() lists. next_user() still returns the
-  // user that followed the removed one.
+  // Moves a user of this interface to the end of the line of the news
+  // interface with the fewest users, in allocation::table and in both users()
+  // lists. next_user() still returns the user that followed the removed one.
   void move_to_news_channel(const User &user);
+
+  // Steps to the next frequency of this interface's list, wrapping at the end,
+  // and returns it.
+  uint32_t next_frequency() {
+    frequency_index_ = (frequency_index_ + 1) % frequencies_.size();
+    software_override_.frequency_hz = frequencies_[frequency_index_];
+    return software_override_.frequency_hz;
+  }
 
   SoftwareOverride &software_override() {
     return software_override_;
+  }
+
+  bool is_news() const {
+    return news_;
   }
 
   Status &status() const {
@@ -450,6 +487,9 @@ private:
   Module module_;
   SX1276 radio_;
   Status *const status_;
+  const bool news_;
+  const std::vector<uint32_t> frequencies_;
+  std::size_t frequency_index_ = 0;
   std::vector<const User *> users_{};
   std::size_t current_user_ = 0;
   std::queue<Message> queue_{};
@@ -465,7 +505,8 @@ private:
 namespace statuses {
 std::vector<Status> user_store;
 std::vector<Status> device_store;
-std::array<Status, INTERFACE_COUNT> interface_store;
+std::array<Status, NEWS_INTERFACE_COUNT> news_interface_store;
+std::array<Status, MANAGED_INTERFACE_COUNT> managed_interface_store;
 }  // namespace statuses
 
 std::vector<User> users;
@@ -476,17 +517,29 @@ std::unordered_map<const User *, Interface *> table;
 
 namespace hardware {
 // Interface cannot be copied or moved, so each one is built in place.
-template<std::size_t... Is>
-std::array<Interface, sizeof...(Is)> make_interfaces(
-  std::index_sequence<Is...>) {
-  return { { Interface(INTERFACE_HARDWARE_CONFIGS[Is],
-                       statuses::interface_store[Is])... } };
+template<std::size_t N, std::size_t M, std::size_t... Is>
+std::array<Interface, N> make_interfaces(
+  const InterfaceHardwareConfig (&configs)[N], std::array<Status, N> &stores,
+  const uint32_t (&frequencies)[M], bool news, std::index_sequence<Is...>) {
+  return { { Interface(configs[Is], stores[Is], frequencies, news)... } };
 }
 
-std::array<Interface, INTERFACE_COUNT> interfaces =
-  make_interfaces(std::make_index_sequence<INTERFACE_COUNT>{});
+template<std::size_t N, std::size_t M>
+std::array<Interface, N> make_interfaces(
+  const InterfaceHardwareConfig (&configs)[N], std::array<Status, N> &stores,
+  const uint32_t (&frequencies)[M], bool news) {
+  return make_interfaces(configs, stores, frequencies, news,
+                         std::make_index_sequence<N>{});
+}
 
-Interface *const news_channel = &interfaces.front();
+std::array<Interface, NEWS_INTERFACE_COUNT> news_interfaces = make_interfaces(
+  NEWS_INTERFACE_HARDWARE_CONFIGS, statuses::news_interface_store,
+  NEWS_FREQUENCIES_HZ, true);
+
+std::array<Interface, MANAGED_INTERFACE_COUNT> managed_interfaces =
+  make_interfaces(MANAGED_INTERFACE_HARDWARE_CONFIGS,
+                  statuses::managed_interface_store, MANAGED_FREQUENCIES_HZ,
+                  false);
 }  // namespace hardware
 
 namespace network {
@@ -518,8 +571,13 @@ bool Interface::apply_allocation() {
 }
 
 void Interface::move_to_news_channel(const User &user) {
-  allocation::table[&user] = hardware::news_channel;
-  hardware::news_channel->users_.push_back(&user);
+  Interface &news = *std::min_element(
+    hardware::news_interfaces.begin(), hardware::news_interfaces.end(),
+    [](const Interface &a, const Interface &b) {
+      return a.users_.size() < b.users_.size();
+    });
+  allocation::table[&user] = &news;
+  news.users_.push_back(&user);
 
   const auto removed = std::find(users_.begin(), users_.end(), &user);
   const auto position = static_cast<std::size_t>(removed - users_.begin());
@@ -566,16 +624,16 @@ private:
     return total;
   }
 
-  // True when the global allocation still has users on the news channel, which
+  // True when the global allocation still has users on a news interface, which
   // the table always empties, or when the table spreads load across the
-  // interfaces noticeably better than the current state does.
+  // managed interfaces noticeably better than the current state does.
   bool is_improvement() const {
-    const bool news_channel_used = std::any_of(
+    const bool news_used = std::any_of(
       allocation::table.begin(), allocation::table.end(),
       [](const auto &entry) {
-        return entry.second == hardware::news_channel;
+        return entry.second->is_news();
       });
-    if (news_channel_used) {
+    if (news_used) {
       return true;
     }
 
@@ -590,16 +648,15 @@ private:
     return state_std - table_std > MIN_LOAD_STD_IMPROVEMENT_MS;
   }
 
-  // The news channel carries no users, so this places every user that is
-  // missing from the table or on the news channel, then moves users from the
-  // most to the least loaded interface for as long as that lowers the standard
-  // deviation of the interface loads.
+  // News interfaces carry no users in the table, so this places every user that
+  // is missing from it or on a news interface, then moves users from the most
+  // to the least loaded managed interface for as long as that lowers the
+  // standard deviation of the managed interface loads.
   void balance() {
     std::vector<const User *> unallocated;
     for (const User &user : users) {
       const auto allocated = table_.find(&user);
-      if (allocated == table_.end()
-          || allocated->second == hardware::news_channel) {
+      if (allocated == table_.end() || allocated->second->is_news()) {
         unallocated.push_back(&user);
       }
     }
@@ -633,24 +690,21 @@ private:
     }
   }
 
-  // Every interface except the news channel (the first one).
   std::pair<Interface *, Interface *> least_and_most_loaded() const {
     return std::minmax_element(
-      hardware::interfaces.begin() + 1, hardware::interfaces.end(),
+      hardware::managed_interfaces.begin(), hardware::managed_interfaces.end(),
       [this](const Interface &a, const Interface &b) {
         return allocated_load(a) < allocated_load(b);
       });
   }
 
-  // Standard deviation of the loads of every interface except the news
-  // channel, in milliseconds.
+  // Standard deviation of the managed interface loads, in milliseconds.
   template<typename LoadOf>
   static float load_std(LoadOf load_of) {
-    std::array<float, INTERFACE_COUNT - 1> loads{};
+    std::array<float, MANAGED_INTERFACE_COUNT> loads{};
     std::size_t next = 0;
-    for (auto interface = hardware::interfaces.begin() + 1;
-         interface != hardware::interfaces.end(); ++interface) {
-      loads[next++] = load_of(*interface).count();
+    for (const Interface &interface : hardware::managed_interfaces) {
+      loads[next++] = load_of(interface).count();
     }
 
     float mean = 0;
@@ -815,8 +869,9 @@ void start_background_tasks() {
 void setup() {
   Serial.begin(SERIAL_BAUD);
 
-  Log::info("Configured %u LoRa interface(s)",
-            (unsigned)hardware::interfaces.size());
+  Log::info("Configured %u news and %u managed LoRa interface(s)",
+            (unsigned)hardware::news_interfaces.size(),
+            (unsigned)hardware::managed_interfaces.size());
 
   Log::info("Connecting to Wi-Fi...");
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
