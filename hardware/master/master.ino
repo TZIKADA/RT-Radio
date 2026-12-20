@@ -475,9 +475,11 @@ std::array<Status, MANAGER_INTERFACE_COUNT> manager_interface_store;
 
 std::vector<User> users;
 
-namespace allocation {
-std::unordered_map<const User *, Interface *> table;
-}  // namespace allocation
+namespace channels {
+using Channel = std::vector<const User *>;
+Channel news_channel{};
+std::array<Channel, MANAGER_INTERFACE_COUNT> management_channels{};
+}  // namespace channels
 
 namespace hardware {
 // Interface cannot be copied or moved, so each one is built in place.
