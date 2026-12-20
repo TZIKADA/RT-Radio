@@ -28,11 +28,15 @@
 #include <utility>
 #include <vector>
 
+// --- Serial and Wi-Fi ---
+
 constexpr unsigned long SERIAL_BAUD = 115200;
 
 constexpr const char *WIFI_SSID = "";
 constexpr const char *WIFI_PASSWORD = "";
 constexpr unsigned long WIFI_POLL_MS = 300;
+
+// --- Supabase ---
 
 constexpr const char *SUPABASE_URL = "";
 constexpr const char *SUPABASE_API_KEY = "";
@@ -40,6 +44,8 @@ constexpr const char *SUPABASE_AUTH_TOKEN = "";
 
 constexpr unsigned long HTTP_TIMEOUT_MS = 10000;
 constexpr int SSL_HANDSHAKE_TIMEOUT_S = 5;
+
+// --- Radio interfaces ---
 
 struct InterfaceHardwareConfig {
   const char *name;
@@ -56,7 +62,8 @@ constexpr InterfaceHardwareConfig INTERFACE_HARDWARE_CONFIGS[] = {
 };
 constexpr std::size_t INTERFACE_COUNT = std::size(INTERFACE_HARDWARE_CONFIGS);
 static_assert(INTERFACE_COUNT >= 2,
-              "The first interface is the news channel; at least one more is needed.");
+              "The first interface is the news channel; at least one more is "
+              "needed.");
 
 using InterfaceSoftwareConfig = ConfigLoRa_t;
 
@@ -69,10 +76,14 @@ constexpr InterfaceSoftwareConfig SHARED_INTERFACE_SOFTWARE_CONFIG = {
   .preambleLength = 8,
 };
 
+// --- Status tracking and balancing ---
+
 constexpr unsigned int LOAD_SMOOTHING_FACTOR = 10;
 constexpr unsigned int MAX_FAILED_COUNT = 3;
 constexpr std::chrono::milliseconds RESPONSE_TIMEOUT{ 5000 };
 constexpr float MIN_LOAD_STD_IMPROVEMENT_MS = 100.0f;
+
+// --- Tasks ---
 
 constexpr unsigned int COMMUNICATION_TASK_STACK_BYTES = 4096;
 constexpr UBaseType_t COMMUNICATION_TASK_PRIORITY = 2;
@@ -173,14 +184,17 @@ private:
 // C. Domain model
 // ----------------------------------------------------------------------------
 
+// Device, User and Interface keep a fixed pointer to their own Status in the
+// status store (section D), so they stay const while their status changes.
+
+// --- Users and devices ---
+
 enum class Protocol {
   Mistry,
   RadioHead,
   RadioLib,
 };
 
-// Device, User and Interface keep a fixed pointer to their own Status in the
-// status store (section D), so they stay const while their status changes.
 class Device {
 public:
   Device(long long id, Protocol protocol, std::string name, Status &status)
@@ -270,6 +284,8 @@ private:
   Status *const status_;
 };
 
+// --- Messages ---
+
 enum class MessageType : unsigned char {
   News = 0x01,
   Wakeup = 0x02,
@@ -329,6 +345,8 @@ private:
 
   std::vector<unsigned char> payload_{};
 };
+
+// --- Radio interfaces ---
 
 class Interface {
 public:
@@ -404,15 +422,13 @@ public:
   }
 
   // Makes users() follow allocation::table, keeping the order of the users
-  // that stay. This happens at the end of the line, so afterwards the current
-  // user is the last one and next_user() starts over at the first. Returns
-  // whether anything changed.
+  // that stay. Runs at the end of the line, so it leaves the current user last
+  // and next_user() starts over at the first. Returns whether anything changed.
   bool apply_allocation();
 
   // Moves a user of this interface to the end of the news channel's line, in
-  // allocation::table and in both users() lists. The current user stays valid:
-  // when the removed user is at or before it, it steps back one so that
-  // next_user() still returns the user that followed.
+  // allocation::table and in both users() lists. next_user() still returns the
+  // user that followed the removed one.
   void move_to_news_channel(const User &user);
 
   SoftwareOverride &software_override() {
@@ -505,9 +521,9 @@ void Interface::move_to_news_channel(const User &user) {
   allocation::table[&user] = hardware::news_channel;
   hardware::news_channel->users_.push_back(&user);
 
-  const auto position = static_cast<std::size_t>(
-    std::find(users_.begin(), users_.end(), &user) - users_.begin());
-  users_.erase(users_.begin() + position);
+  const auto removed = std::find(users_.begin(), users_.end(), &user);
+  const auto position = static_cast<std::size_t>(removed - users_.begin());
+  users_.erase(removed);
   if (position <= current_user_ && !users_.empty()) {
     current_user_ = (current_user_ + users_.size() - 1) % users_.size();
   }
