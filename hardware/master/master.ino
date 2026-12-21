@@ -56,33 +56,33 @@ struct InterfaceHardwareConfig {
 };
 
 constexpr InterfaceHardwareConfig ADVERTISER_INTERFACE_HARDWARE_CONFIGS[] = {
-  { "radio_a", 21, 22, 25, 26 },
+    {"radio_a", 21, 22, 25, 26},
 };
 constexpr InterfaceHardwareConfig MANAGER_INTERFACE_HARDWARE_CONFIGS[] = {
-  { "radio_b", 27, 32, 33, 35 },
-  { "radio_c", 4, 13, 14, 34 },
+    {"radio_b", 27, 32, 33, 35},
+    {"radio_c", 4, 13, 14, 34},
 };
 constexpr std::size_t ADVERTISER_INTERFACE_COUNT =
-  std::size(ADVERTISER_INTERFACE_HARDWARE_CONFIGS);
+    std::size(ADVERTISER_INTERFACE_HARDWARE_CONFIGS);
 constexpr std::size_t MANAGER_INTERFACE_COUNT =
-  std::size(MANAGER_INTERFACE_HARDWARE_CONFIGS);
+    std::size(MANAGER_INTERFACE_HARDWARE_CONFIGS);
 static_assert(ADVERTISER_INTERFACE_COUNT >= 1 && MANAGER_INTERFACE_COUNT >= 1,
               "At least one advertiser and one manager interface are needed.");
 
 constexpr ConfigLoRa_t SHARED_INTERFACE_SOFTWARE_CONFIG = {
-  .bandwidth = 125000,
-  .spreadingFactor = 7,
-  .codingRate = 5,
-  .syncWord = RADIOLIB_LORA_SYNC_WORD_PRIVATE,
-  .power = 14,
-  .preambleLength = 8,
+    .bandwidth = 125000,
+    .spreadingFactor = 7,
+    .codingRate = 5,
+    .syncWord = RADIOLIB_LORA_SYNC_WORD_PRIVATE,
+    .power = 14,
+    .preambleLength = 8,
 };
 
 // --- Status tracking and balancing ---
 
 constexpr unsigned int LOAD_SMOOTHING_FACTOR = 10;
 constexpr unsigned int MAX_FAILED_COUNT = 3;
-constexpr std::chrono::milliseconds RESPONSE_TIMEOUT{ 5000 };
+constexpr std::chrono::milliseconds RESPONSE_TIMEOUT{5000};
 constexpr float MIN_LOAD_STD_IMPROVEMENT_MS = 100.0f;
 
 // --- Tasks ---
@@ -111,20 +111,20 @@ constexpr std::size_t LOG_BUFFER_SIZE = 256;
 
 class Log {
 public:
-  template<typename... Args> static void info(const char *fmt, Args... args) {
+  template <typename... Args> static void info(const char *fmt, Args... args) {
     write(LogLevel::Info, "INFO", fmt, args...);
   }
 
-  template<typename... Args> static void warn(const char *fmt, Args... args) {
+  template <typename... Args> static void warn(const char *fmt, Args... args) {
     write(LogLevel::Warn, "WARN", fmt, args...);
   }
 
-  template<typename... Args> static void error(const char *fmt, Args... args) {
+  template <typename... Args> static void error(const char *fmt, Args... args) {
     write(LogLevel::Error, "ERROR", fmt, args...);
   }
 
 private:
-  template<typename... Args>
+  template <typename... Args>
   static void write(LogLevel level, const char *tag, const char *fmt,
                     Args... args) {
     if (level < LOG_LEVEL) {
@@ -139,38 +139,27 @@ private:
 // Tracks the response timer, smoothed load and failure state of one entity.
 class Status {
 public:
-  void timer_start() {
-    start_time_ = std::chrono::steady_clock::now();
-  }
+  void timer_start() { start_time_ = std::chrono::steady_clock::now(); }
 
   std::chrono::milliseconds timer_passed() const {
     return std::chrono::duration_cast<std::chrono::milliseconds>(
-      std::chrono::steady_clock::now() - start_time_);
+        std::chrono::steady_clock::now() - start_time_);
   }
 
-  bool timed_out() const {
-    return timer_passed() > RESPONSE_TIMEOUT;
-  }
+  bool timed_out() const { return timer_passed() > RESPONSE_TIMEOUT; }
 
-  std::chrono::milliseconds load() const {
-    return load_;
-  }
+  std::chrono::milliseconds load() const { return load_; }
 
   void update_load() {
-    load_ = (load_ * LOAD_SMOOTHING_FACTOR + timer_passed()) / (LOAD_SMOOTHING_FACTOR + 1);
+    load_ = (load_ * LOAD_SMOOTHING_FACTOR + timer_passed()) /
+            (LOAD_SMOOTHING_FACTOR + 1);
   }
 
-  void failed() {
-    ++failed_count_;
-  }
+  void failed() { ++failed_count_; }
 
-  void reset_fails() {
-    failed_count_ = 0;
-  }
+  void reset_fails() { failed_count_ = 0; }
 
-  bool is_up() const {
-    return failed_count_ < MAX_FAILED_COUNT;
-  }
+  bool is_up() const { return failed_count_ < MAX_FAILED_COUNT; }
 
 private:
   std::chrono::steady_clock::time_point start_time_{};
@@ -196,24 +185,16 @@ enum class Protocol {
 class Device {
 public:
   Device(long long id, Protocol protocol, std::string name, Status &status)
-    : id_(id), name_(std::move(name)), protocol_(protocol), status_(&status) {
+      : id_(id), name_(std::move(name)), protocol_(protocol), status_(&status) {
   }
 
-  long long id() const {
-    return id_;
-  }
+  long long id() const { return id_; }
 
-  const std::string &name() const {
-    return name_;
-  }
+  const std::string &name() const { return name_; }
 
-  Protocol protocol() const {
-    return protocol_;
-  }
+  Protocol protocol() const { return protocol_; }
 
-  Status &status() const {
-    return *status_;
-  }
+  Status &status() const { return *status_; }
 
 private:
   const long long id_;
@@ -226,35 +207,25 @@ class User {
 public:
   User(long long id, std::string name, std::vector<Device> devices,
        Status &status)
-    : id_(id), name_(std::move(name)), devices_(std::move(devices)),
-      shared_protocol_(find_shared_protocol(devices_)), status_(&status) {}
+      : id_(id), name_(std::move(name)), devices_(std::move(devices)),
+        shared_protocol_(find_shared_protocol(devices_)), status_(&status) {}
 
-  long long id() const {
-    return id_;
-  }
+  long long id() const { return id_; }
 
-  const std::string &name() const {
-    return name_;
-  }
+  const std::string &name() const { return name_; }
 
   const std::optional<Protocol> &shared_protocol() const {
     return shared_protocol_;
   }
 
-  const std::vector<Device> &devices() const {
-    return devices_;
-  }
+  const std::vector<Device> &devices() const { return devices_; }
 
-  Status &status() const {
-    return *status_;
-  }
+  Status &status() const { return *status_; }
 
   bool any_device_up() const {
     return std::any_of(
-      devices_.begin(), devices_.end(),
-      [](const Device &device) {
-        return device.status().is_up();
-      });
+        devices_.begin(), devices_.end(),
+        [](const Device &device) { return device.status().is_up(); });
   }
 
 private:
@@ -322,12 +293,10 @@ public:
     }
   }
 
-  const std::vector<unsigned char> &payload() const {
-    return payload_;
-  }
+  const std::vector<unsigned char> &payload() const { return payload_; }
 
 private:
-  template<typename T> void append_be(T value) {
+  template <typename T> void append_be(T value) {
     const auto bits = static_cast<std::make_unsigned_t<T>>(value);
     for (int shift = (sizeof(T) - 1) * 8; shift >= 0; shift -= 8) {
       payload_.push_back(static_cast<unsigned char>(bits >> shift));
@@ -350,16 +319,14 @@ public:
   };
 
   Interface(const InterfaceHardwareConfig &config, Status &status)
-    : name_(config.name), module_(config.pin_cs, config.pin_dio0,
-                                  config.pin_rst, config.pin_dio1),
-      radio_(&module_), status_(&status) {}
+      : name_(config.name), module_(config.pin_cs, config.pin_dio0,
+                                    config.pin_rst, config.pin_dio1),
+        radio_(&module_), status_(&status) {}
 
   Interface(const Interface &) = delete;
   Interface &operator=(const Interface &) = delete;
 
-  int16_t init_radio() {
-    return radio_.begin(effective_software_config());
-  }
+  int16_t init_radio() { return radio_.begin(effective_software_config()); }
 
   void enqueue_wakeup(const User &user) {
     queue_.emplace();
@@ -417,13 +384,9 @@ public:
   // Updates the global allocation and preserves the next-user position.
   void move_to_news_channel(const User &user);
 
-  SoftwareOverride &software_override() {
-    return software_override_;
-  }
+  SoftwareOverride &software_override() { return software_override_; }
 
-  Status &status() const {
-    return *status_;
-  }
+  Status &status() const { return *status_; }
 
 private:
   ConfigLoRa_t effective_software_config() const {
@@ -453,7 +416,7 @@ std::vector<Status> user_store;
 std::vector<Status> device_store;
 std::array<Status, ADVERTISER_INTERFACE_COUNT> advertiser_interface_store;
 std::array<Status, MANAGER_INTERFACE_COUNT> manager_interface_store;
-}  // namespace statuses
+} // namespace statuses
 
 std::vector<User> users;
 
@@ -461,28 +424,28 @@ LoadBalancer balancer;
 
 namespace hardware {
 // Interface cannot be copied or moved, so each one is built in place.
-template<std::size_t N, std::size_t... Is>
+template <std::size_t N, std::size_t... Is>
 std::array<Interface, N>
 make_interfaces(const InterfaceHardwareConfig (&configs)[N],
                 std::array<Status, N> &stores, std::index_sequence<Is...>) {
-  return { { Interface(configs[Is], stores[Is])... } };
+  return {{Interface(configs[Is], stores[Is])...}};
 }
 
 std::array<Interface, ADVERTISER_INTERFACE_COUNT> advertiser_interfaces =
-  make_interfaces(ADVERTISER_INTERFACE_HARDWARE_CONFIGS,
-                  statuses::advertiser_interface_store,
-                  std::make_index_sequence<ADVERTISER_INTERFACE_COUNT>{});
+    make_interfaces(ADVERTISER_INTERFACE_HARDWARE_CONFIGS,
+                    statuses::advertiser_interface_store,
+                    std::make_index_sequence<ADVERTISER_INTERFACE_COUNT>{});
 
 std::array<Interface, MANAGER_INTERFACE_COUNT> manager_interfaces =
-  make_interfaces(MANAGER_INTERFACE_HARDWARE_CONFIGS,
-                  statuses::manager_interface_store,
-                  std::make_index_sequence<MANAGER_INTERFACE_COUNT>{});
+    make_interfaces(MANAGER_INTERFACE_HARDWARE_CONFIGS,
+                    statuses::manager_interface_store,
+                    std::make_index_sequence<MANAGER_INTERFACE_COUNT>{});
 
-}  // namespace hardware
+} // namespace hardware
 
 namespace network {
 WiFiClientSecure ssl_client;
-}  // namespace network
+} // namespace network
 
 // Defined here because they use the globals above.
 std::vector<const User *> &Interface::users() const {
@@ -497,10 +460,10 @@ void Interface::move_to_news_channel(const User &user) {
   }
 
   const auto removed =
-    std::find(current_channel.begin(), current_channel.end(), &user);
+      std::find(current_channel.begin(), current_channel.end(), &user);
 
   const auto position =
-    static_cast<std::size_t>(removed - current_channel.begin());
+      static_cast<std::size_t>(removed - current_channel.begin());
 
   current_channel.erase(removed);
   channels::news_channel.push_back(&user);
@@ -525,13 +488,9 @@ public:
   }
 
 private:
-  void read_state() {
-    table_ = allocation::table;
-  }
+  void read_state() { table_ = allocation::table; }
 
-  void write_state() {
-    allocation::table = table_;
-  }
+  void write_state() { allocation::table = table_; }
 
   std::chrono::milliseconds allocated_load(const Interface &interface) const {
     std::chrono::milliseconds total{};
@@ -548,18 +507,16 @@ private:
   // interfaces noticeably better than the current state does.
   bool is_improvement() const {
     const bool news_channel_used =
-      std::any_of(allocation::table.begin(), allocation::table.end(),
-                  [](const auto &entry) {
-                    return entry.second == hardware::news_channel;
-                  });
+        std::any_of(allocation::table.begin(), allocation::table.end(),
+                    [](const auto &entry) {
+                      return entry.second == hardware::news_channel;
+                    });
     if (news_channel_used) {
       return true;
     }
 
     const float state_std = load_std(
-      [](const Interface &interface) {
-        return interface.status().load();
-      });
+        [](const Interface &interface) { return interface.status().load(); });
     const float table_std = load_std([this](const Interface &interface) {
       return allocated_load(interface);
     });
@@ -574,7 +531,8 @@ private:
     std::vector<const User *> unallocated;
     for (const User &user : users) {
       const auto allocated = table_.find(&user);
-      if (allocated == table_.end() || allocated->second == hardware::news_channel) {
+      if (allocated == table_.end() ||
+          allocated->second == hardware::news_channel) {
         unallocated.push_back(&user);
       }
     }
@@ -619,7 +577,7 @@ private:
 
   // Standard deviation of the loads of every interface except the news
   // channel, in milliseconds.
-  template<typename LoadOf> static float load_std(LoadOf load_of) {
+  template <typename LoadOf> static float load_std(LoadOf load_of) {
     std::array<float, INTERFACE_COUNT - 1> loads{};
     std::size_t next = 0;
     for (auto interface = hardware::interfaces.begin() + 1;
@@ -650,7 +608,7 @@ private:
 bool supabase_fetch_json_array(const char *table, const String &query,
                                JsonDocument &response) {
   const String endpoint =
-    String(SUPABASE_URL) + "/rest/v1/" + table + "?" + query;
+      String(SUPABASE_URL) + "/rest/v1/" + table + "?" + query;
 
   HTTPClient http;
   http.useHTTP10(true);
@@ -676,7 +634,7 @@ bool supabase_fetch_json_array(const char *table, const String &query,
   }
 
   const DeserializationError error =
-    deserializeJson(response, http.getStream());
+      deserializeJson(response, http.getStream());
   http.end();
   if (error) {
     Log::error("Supabase returned invalid JSON for %s: %s", table,
@@ -693,10 +651,8 @@ bool supabase_fetch_json_array(const char *table, const String &query,
 Protocol parse_protocol(const char *raw) {
   std::string protocol(raw);
   std::transform(
-    protocol.begin(), protocol.end(), protocol.begin(),
-    [](unsigned char c) {
-      return static_cast<char>(std::tolower(c));
-    });
+      protocol.begin(), protocol.end(), protocol.begin(),
+      [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
 
   if (protocol == "mistry") {
     return Protocol::Mistry;
@@ -772,16 +728,14 @@ void start_background_tasks() {
   if (xTaskCreatePinnedToCore(communication_task, "communication",
                               COMMUNICATION_TASK_STACK_BYTES, nullptr,
                               COMMUNICATION_TASK_PRIORITY, nullptr,
-                              COMMUNICATION_TASK_CORE)
-      != pdPASS) {
+                              COMMUNICATION_TASK_CORE) != pdPASS) {
     Log::error("Failed to start communication task");
   }
 
   if (xTaskCreatePinnedToCore(data_control_task, "data_control",
                               DATA_CONTROL_TASK_STACK_BYTES, nullptr,
                               DATA_CONTROL_TASK_PRIORITY, nullptr,
-                              DATA_CONTROL_TASK_CORE)
-      != pdPASS) {
+                              DATA_CONTROL_TASK_CORE) != pdPASS) {
     Log::error("Failed to start data control task");
   }
 }
@@ -809,6 +763,4 @@ void setup() {
   start_background_tasks();
 }
 
-void loop() {
-  vTaskDelete(nullptr);
-}
+void loop() { vTaskDelete(nullptr); }
