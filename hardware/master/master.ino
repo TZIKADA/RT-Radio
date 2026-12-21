@@ -370,7 +370,7 @@ public:
   // line order. TODO: Fix later
   void enqueue_news(long long monitor_device_id) {
     std::vector<long long> device_ids;
-    for (const User *user : users_) {
+    for (const User *user : users()) {
       for (const Device &device : user->devices()) {
         device_ids.push_back(device.id());
       }
@@ -398,12 +398,9 @@ public:
   }
 
   // Returns the channel selected by users_: management when set, news
-  // otherwise.
-  const std::vector<const User *> &users() const {
-    return users_.has_value()
-        ? return users_.value();
-        : return channels::news_channel;
-  }
+  // otherwise. The channel is external state, so this is const on the
+  // interface, like status().
+  std::vector<const User *> &users() const;
 
   // Moves to the next user in the current channel, wrapping at the end.
   // Returns nullptr when the channel has no users.
@@ -418,23 +415,7 @@ public:
 
   // Moves a user of this interface to the end of the news channel.
   // Updates the global allocation and preserves the next-user position.
-  void move_to_news_channel(const User &user) {
-    auto &current_channel = users();
-
-    if (&current_channel == &channels::news_channel) {
-      return;
-    }
-
-    const auto removed =
-      std::find(current_channel.begin(), current_channel.end(), &user);
-
-    const auto position =
-      static_cast<std::size_t>(removed - current_channel.begin());
-
-    current_channel.erase(removed);
-    channels::news_channel.push_back(&user);
-    allocation::table[&user] = hardware::news_channel;
-  }
+  void move_to_news_channel(const User &user);
 
   SoftwareOverride &software_override() {
     return software_override_;
@@ -507,6 +488,27 @@ namespace network {
 WiFiClientSecure ssl_client;
 }  // namespace network
 
+// Defined here because they use the globals above.
+std::vector<const User *> &Interface::users() const {
+  return users_.has_value() ? *users_.value() : channels::news_channel;
+}
+
+void Interface::move_to_news_channel(const User &user) {
+  auto &current_channel = users();
+
+  if (&current_channel == &channels::news_channel) {
+    return;
+  }
+
+  const auto removed =
+    std::find(current_channel.begin(), current_channel.end(), &user);
+
+  const auto position =
+    static_cast<std::size_t>(removed - current_channel.begin());
+
+  current_channel.erase(removed);
+  channels::news_channel.push_back(&user);
+}
 
 // ----------------------------------------------------------------------------
 // E. Load balancer
@@ -791,8 +793,9 @@ void start_background_tasks() {
 void setup() {
   Serial.begin(SERIAL_BAUD);
 
-  Log::info("Configured %u LoRa interface(s)",
-            (unsigned)hardware::interfaces.size());
+  Log::info("Configured %u advertiser and %u manager LoRa interface(s)",
+            (unsigned)hardware::advertiser_interfaces.size(),
+            (unsigned)hardware::manager_interfaces.size());
 
   Log::info("Connecting to Wi-Fi...");
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
