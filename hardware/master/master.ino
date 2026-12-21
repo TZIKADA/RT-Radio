@@ -69,9 +69,7 @@ constexpr std::size_t MANAGER_INTERFACE_COUNT =
 static_assert(ADVERTISER_INTERFACE_COUNT >= 1 && MANAGER_INTERFACE_COUNT >= 1,
               "At least one advertiser and one manager interface are needed.");
 
-using InterfaceSoftwareConfig = ConfigLoRa_t;
-
-constexpr InterfaceSoftwareConfig SHARED_INTERFACE_SOFTWARE_CONFIG = {
+constexpr ConfigLoRa_t SHARED_INTERFACE_SOFTWARE_CONFIG = {
   .bandwidth = 125000,
   .spreadingFactor = 7,
   .codingRate = 5,
@@ -113,18 +111,15 @@ constexpr std::size_t LOG_BUFFER_SIZE = 256;
 
 class Log {
 public:
-  template<typename... Args>
-  static void info(const char *fmt, Args... args) {
+  template<typename... Args> static void info(const char *fmt, Args... args) {
     write(LogLevel::Info, "INFO", fmt, args...);
   }
 
-  template<typename... Args>
-  static void warn(const char *fmt, Args... args) {
+  template<typename... Args> static void warn(const char *fmt, Args... args) {
     write(LogLevel::Warn, "WARN", fmt, args...);
   }
 
-  template<typename... Args>
-  static void error(const char *fmt, Args... args) {
+  template<typename... Args> static void error(const char *fmt, Args... args) {
     write(LogLevel::Error, "ERROR", fmt, args...);
   }
 
@@ -162,8 +157,7 @@ public:
   }
 
   void update_load() {
-    load_ = (load_ * LOAD_SMOOTHING_FACTOR + timer_passed())
-            / (LOAD_SMOOTHING_FACTOR + 1);
+    load_ = (load_ * LOAD_SMOOTHING_FACTOR + timer_passed()) / (LOAD_SMOOTHING_FACTOR + 1);
   }
 
   void failed() {
@@ -202,10 +196,8 @@ enum class Protocol {
 class Device {
 public:
   Device(long long id, Protocol protocol, std::string name, Status &status)
-    : id_(id),
-      name_(std::move(name)),
-      protocol_(protocol),
-      status_(&status) {}
+    : id_(id), name_(std::move(name)), protocol_(protocol), status_(&status) {
+  }
 
   long long id() const {
     return id_;
@@ -234,11 +226,8 @@ class User {
 public:
   User(long long id, std::string name, std::vector<Device> devices,
        Status &status)
-    : id_(id),
-      name_(std::move(name)),
-      devices_(std::move(devices)),
-      shared_protocol_(find_shared_protocol(devices_)),
-      status_(&status) {}
+    : id_(id), name_(std::move(name)), devices_(std::move(devices)),
+      shared_protocol_(find_shared_protocol(devices_)), status_(&status) {}
 
   long long id() const {
     return id_;
@@ -269,8 +258,8 @@ public:
   }
 
 private:
-  static std::optional<Protocol> find_shared_protocol(
-    const std::vector<Device> &devices) {
+  static std::optional<Protocol>
+  find_shared_protocol(const std::vector<Device> &devices) {
     // Every user has at least one device.
     const Protocol first = devices[0].protocol();
     for (const Device &device : devices) {
@@ -302,9 +291,8 @@ enum class WakeupTarget : unsigned char {
 
 class Message {
 public:
-  void compose_news(
-    unsigned int frequency_hz, long long monitor_device_id,
-    const std::vector<long long> &ordered_device_ids) {
+  void compose_news(unsigned int frequency_hz, long long monitor_device_id,
+                    const std::vector<long long> &ordered_device_ids) {
     payload_.clear();
     payload_.reserve(1 + 4 + 8 * (1 + ordered_device_ids.size()));
     payload_.push_back(static_cast<unsigned char>(MessageType::News));
@@ -339,8 +327,7 @@ public:
   }
 
 private:
-  template<typename T>
-  void append_be(T value) {
+  template<typename T> void append_be(T value) {
     const auto bits = static_cast<std::make_unsigned_t<T>>(value);
     for (int shift = (sizeof(T) - 1) * 8; shift >= 0; shift -= 8) {
       payload_.push_back(static_cast<unsigned char>(bits >> shift));
@@ -357,16 +344,15 @@ public:
   struct SoftwareOverride {
     uint32_t frequency_hz = 0;
 
-    void apply_to(InterfaceSoftwareConfig &config) const {
+    void apply_to(ConfigLoRa_t &config) const {
       config.frequency = frequency_hz;
     }
   };
 
   Interface(const InterfaceHardwareConfig &config, Status &status)
-    : name_(config.name),
-      module_(config.pin_cs, config.pin_dio0, config.pin_rst, config.pin_dio1),
-      radio_(&module_),
-      status_(&status) {}
+    : name_(config.name), module_(config.pin_cs, config.pin_dio0,
+                                  config.pin_rst, config.pin_dio1),
+      radio_(&module_), status_(&status) {}
 
   Interface(const Interface &) = delete;
   Interface &operator=(const Interface &) = delete;
@@ -381,7 +367,7 @@ public:
   }
 
   // Announces this interface's frequency and the devices of its users, in
-  // line order.
+  // line order. TODO: Fix later
   void enqueue_news(long long monitor_device_id) {
     std::vector<long long> device_ids;
     for (const User *user : users_) {
@@ -411,11 +397,12 @@ public:
     }
   }
 
-  // Returns the channel selected by users_: management when set, news otherwise.
-  const std::vector<const User *> &users() const;
-
-  const std::optional<std::size_t> &users_index() const {
-    return users_;
+  // Returns the channel selected by users_: management when set, news
+  // otherwise.
+  const std::vector<const User *> &users() const {
+    return users_.has_value()
+        ? return users_.value();
+        : return channels::news_channel;
   }
 
   // Moves to the next user in the current channel, wrapping at the end.
@@ -429,6 +416,26 @@ public:
     return current_channel[current_user_];
   }
 
+  // Moves a user of this interface to the end of the news channel.
+  // Updates the global allocation and preserves the next-user position.
+  void move_to_news_channel(const User &user) {
+    auto &current_channel = users();
+
+    if (&current_channel == &channels::news_channel) {
+      return;
+    }
+
+    const auto removed =
+      std::find(current_channel.begin(), current_channel.end(), &user);
+
+    const auto position =
+      static_cast<std::size_t>(removed - current_channel.begin());
+
+    current_channel.erase(removed);
+    channels::news_channel.push_back(&user);
+    allocation::table[&user] = hardware::news_channel;
+  }
+
   SoftwareOverride &software_override() {
     return software_override_;
   }
@@ -438,8 +445,8 @@ public:
   }
 
 private:
-  InterfaceSoftwareConfig effective_software_config() const {
-    InterfaceSoftwareConfig config = SHARED_INTERFACE_SOFTWARE_CONFIG;
+  ConfigLoRa_t effective_software_config() const {
+    ConfigLoRa_t config = SHARED_INTERFACE_SOFTWARE_CONFIG;
     software_override_.apply_to(config);
     return config;
   }
@@ -470,24 +477,16 @@ std::array<Status, MANAGER_INTERFACE_COUNT> manager_interface_store;
 std::vector<User> users;
 
 namespace channels {
-using Channel = std::vector<const User *>;
-Channel news_channel{};
-std::array<Channel, MANAGER_INTERFACE_COUNT> management_channels{};
+std::vector<const User *> news_channel{};
+std::array<std::vector<const User *>, MANAGER_INTERFACE_COUNT> management_channels{};
 }  // namespace channels
-
-const std::vector<const User *> &Interface::users() const {
-  if (users_.has_value()) {
-    return channels::management_channels[*users_];
-  }
-  return channels::news_channel;
-}
 
 namespace hardware {
 // Interface cannot be copied or moved, so each one is built in place.
 template<std::size_t N, std::size_t... Is>
-std::array<Interface, N> make_interfaces(
-  const InterfaceHardwareConfig (&configs)[N],
-  std::array<Status, N> &stores, std::index_sequence<Is...>) {
+std::array<Interface, N>
+make_interfaces(const InterfaceHardwareConfig (&configs)[N],
+                std::array<Status, N> &stores, std::index_sequence<Is...>) {
   return { { Interface(configs[Is], stores[Is])... } };
 }
 
@@ -507,6 +506,7 @@ Interface *const news_channel = &advertiser_interfaces.front();
 namespace network {
 WiFiClientSecure ssl_client;
 }  // namespace network
+
 
 // ----------------------------------------------------------------------------
 // E. Load balancer
@@ -549,11 +549,11 @@ private:
   // the table always empties, or when the table spreads load across the
   // interfaces noticeably better than the current state does.
   bool is_improvement() const {
-    const bool news_channel_used = std::any_of(
-      allocation::table.begin(), allocation::table.end(),
-      [](const auto &entry) {
-        return entry.second == hardware::news_channel;
-      });
+    const bool news_channel_used =
+      std::any_of(allocation::table.begin(), allocation::table.end(),
+                  [](const auto &entry) {
+                    return entry.second == hardware::news_channel;
+                  });
     if (news_channel_used) {
       return true;
     }
@@ -562,10 +562,9 @@ private:
       [](const Interface &interface) {
         return interface.status().load();
       });
-    const float table_std = load_std(
-      [this](const Interface &interface) {
-        return allocated_load(interface);
-      });
+    const float table_std = load_std([this](const Interface &interface) {
+      return allocated_load(interface);
+    });
     return state_std - table_std > MIN_LOAD_STD_IMPROVEMENT_MS;
   }
 
@@ -577,8 +576,7 @@ private:
     std::vector<const User *> unallocated;
     for (const User &user : users) {
       const auto allocated = table_.find(&user);
-      if (allocated == table_.end()
-          || allocated->second == hardware::news_channel) {
+      if (allocated == table_.end() || allocated->second == hardware::news_channel) {
         unallocated.push_back(&user);
       }
     }
@@ -614,17 +612,16 @@ private:
 
   // Every interface except the news channel (the first one).
   std::pair<Interface *, Interface *> least_and_most_loaded() const {
-    return std::minmax_element(
-      hardware::interfaces.begin() + 1, hardware::interfaces.end(),
-      [this](const Interface &a, const Interface &b) {
-        return allocated_load(a) < allocated_load(b);
-      });
+    return std::minmax_element(hardware::interfaces.begin() + 1,
+                               hardware::interfaces.end(),
+                               [this](const Interface &a, const Interface &b) {
+                                 return allocated_load(a) < allocated_load(b);
+                               });
   }
 
   // Standard deviation of the loads of every interface except the news
   // channel, in milliseconds.
-  template<typename LoadOf>
-  static float load_std(LoadOf load_of) {
+  template<typename LoadOf> static float load_std(LoadOf load_of) {
     std::array<float, INTERFACE_COUNT - 1> loads{};
     std::size_t next = 0;
     for (auto interface = hardware::interfaces.begin() + 1;
@@ -674,8 +671,8 @@ bool supabase_fetch_json_array(const char *table, const String &query,
   const int status = http.GET();
   if (status != HTTP_CODE_OK) {
     const String error_body = http.getString();
-    Log::error("Supabase GET %s failed (%d): %s",
-               table, status, error_body.c_str());
+    Log::error("Supabase GET %s failed (%d): %s", table, status,
+               error_body.c_str());
     http.end();
     return false;
   }
@@ -684,8 +681,8 @@ bool supabase_fetch_json_array(const char *table, const String &query,
     deserializeJson(response, http.getStream());
   http.end();
   if (error) {
-    Log::error("Supabase returned invalid JSON for %s: %s",
-               table, error.c_str());
+    Log::error("Supabase returned invalid JSON for %s: %s", table,
+               error.c_str());
     return false;
   }
   if (!response.is<JsonArray>()) {
@@ -697,10 +694,11 @@ bool supabase_fetch_json_array(const char *table, const String &query,
 
 Protocol parse_protocol(const char *raw) {
   std::string protocol(raw);
-  std::transform(protocol.begin(), protocol.end(), protocol.begin(),
-                 [](unsigned char c) {
-                   return static_cast<char>(std::tolower(c));
-                 });
+  std::transform(
+    protocol.begin(), protocol.end(), protocol.begin(),
+    [](unsigned char c) {
+      return static_cast<char>(std::tolower(c));
+    });
 
   if (protocol == "mistry") {
     return Protocol::Mistry;
@@ -714,10 +712,10 @@ Protocol parse_protocol(const char *raw) {
 // A failed fetch leaves users empty (reboot to retry).
 void init_users() {
   JsonDocument response;
-  if (!supabase_fetch_json_array(
-        "users",
-        "select=id,name,devices(id,protocol,name)&active=eq.true&order=id&devices.order=id",
-        response)) {
+  if (!supabase_fetch_json_array("users",
+                                 "select=id,name,devices(id,protocol,name)&"
+                                 "active=eq.true&order=id&devices.order=id",
+                                 response)) {
     Log::error("Failed to load users/devices from Supabase");
     return;
   }
@@ -746,11 +744,10 @@ void init_users() {
                        std::move(devices), statuses::user_store[users.size()]);
   }
 
-  Log::info("Fetched %u users with %u devices",
-            (unsigned)users.size(), (unsigned)device_total);
+  Log::info("Fetched %u users with %u devices", (unsigned)users.size(),
+            (unsigned)device_total);
   for (const User &user : users) {
-    Log::info("User %lld (%s): %u device(s)",
-              user.id(), user.name().c_str(),
+    Log::info("User %lld (%s): %u device(s)", user.id(), user.name().c_str(),
               (unsigned)user.devices().size());
   }
 }
