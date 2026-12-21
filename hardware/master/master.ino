@@ -457,10 +457,7 @@ std::array<Status, MANAGER_INTERFACE_COUNT> manager_interface_store;
 
 std::vector<User> users;
 
-namespace channels {
-std::vector<const User *> news_channel{};
-std::array<std::vector<const User *>, MANAGER_INTERFACE_COUNT> management_channels{};
-}  // namespace channels
+LoadBalancer balancer;
 
 namespace hardware {
 // Interface cannot be copied or moved, so each one is built in place.
@@ -481,7 +478,6 @@ std::array<Interface, MANAGER_INTERFACE_COUNT> manager_interfaces =
                   statuses::manager_interface_store,
                   std::make_index_sequence<MANAGER_INTERFACE_COUNT>{});
 
-Interface *const news_channel = &advertiser_interfaces.front();
 }  // namespace hardware
 
 namespace network {
