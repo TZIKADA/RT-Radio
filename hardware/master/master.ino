@@ -436,7 +436,7 @@ private:
   Module module_;
   SX1276 radio_;
   Status *const status_;
-  const std::optional<std::vector<const User *> *const> users_{};
+  std::optional<std::vector<const User *>> users_{};
   std::size_t current_user_ = 0;
   std::queue<Message> queue_{};
   SoftwareOverride software_override_{};
@@ -644,7 +644,7 @@ private:
     return std::sqrt(variance / loads.size());
   }
 
-  std::unordered_map<const User *, Interface *> table_{};
+  std::unordered_map<User *, Interface *> table_{};
 };
 
 // ----------------------------------------------------------------------------
