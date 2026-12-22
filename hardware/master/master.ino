@@ -149,3 +149,23 @@ public:
   bool is_up() const { return failed_count_ < MAX_FAILED_COUNT; }
 };
 
+// ==========
+// Data Model
+// ==========
+
+enum class Protocol {
+  Mistry,
+  RadioHead,
+  RadioLib,
+};
+
+class Device {
+private:
+  const long long id_;
+  const std::string name_;
+
+public:
+  long long id() const { return id_; }
+
+  const std::string &name() const { return name_; }
+};
