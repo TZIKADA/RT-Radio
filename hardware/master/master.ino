@@ -216,7 +216,8 @@ public:
   }
 
   size_t dequeue(unsigned char *buffer, size_t buffer_size) {
-    return xMessageBufferReceive(runtime::messages, buffer, buffer_size, portMAX_DELAY);
+    return xMessageBufferReceive(runtime::messages, buffer, buffer_size,
+                                 portMAX_DELAY);
   }
 
   bool enqueue_wakeup() {}
