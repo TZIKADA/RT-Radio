@@ -388,8 +388,8 @@ namespace runtime {
 SupabaseFetcher supabase;
 
 std::vector<User> users;
-std::array<Interface, std::size(ADVERTISER_INTERFACES)> advertisers;
-std::array<Interface, std::size(LISTENER_INTERFACES)> listeners;
+std::vector<Interface> advertisers;
+std::vector<Interface> listeners;
 
 bool load_users() {
   if (!supabase.fetch_users(users)) {
