@@ -397,13 +397,13 @@ bool load_users() {
   return true;
 }
 void load_advertisers() {
-  for (auto &[name, radio] : ADVERTISER_MODULES) {
-    interfaces.emplace_back(name, radio);
+  for (auto &[name, radio] : ADVERTISER_INTERFACES) {
+    advertisers.emplace_back(name, radio);
   }
 }
 void load_listeners() {
-  for (auto &[name, radio] : LISTENER_MODULES) {
-    interfaces.emplace_back(name, radio);
+  for (auto &[name, radio] : LISTENER_INTERFACES) {
+    listners.emplace_back(name, radio);
   }
 }
 
