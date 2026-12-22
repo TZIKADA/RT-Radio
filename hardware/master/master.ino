@@ -168,4 +168,22 @@ public:
   long long id() const { return id_; }
 
   const std::string &name() const { return name_; }
+class User {
+private:
+  const long long id_;
+  const std::string name_;
+  const Protocol protocol_;
+  const std::vector<Device> devices_;
+  Status status_;
+
+public:
+  long long id() { return id_; }
+
+  std::string name() { return name_; }
+
+  Protocol protocol() { return protocol_; }
+
+  std::vector<Device> devices() { return devices_; }
+
+  Status status() { return status_; }
 };
