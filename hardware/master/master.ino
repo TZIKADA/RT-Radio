@@ -168,7 +168,7 @@ enum class MessageType {
 class Message {
 public:
   Message(MessageType type, int frequency, std::vector<long long> targets)
-      : type_(type), frequency_(frequency), target_(std::move(targets)) {}
+      : type_(type), frequency_(frequency), targets_(std::move(targets)) {}
 
   std::vector<unsigned char> export_payload() const {
     std::vector<unsigned char> payload;
@@ -177,7 +177,7 @@ public:
     if (type_ == MessageType::News)
       append_bytes(payload, frequency_);
 
-    for (long long target : target_)
+    for (long long target : targets_)
       append_bytes(payload, target);
 
     return payload;
@@ -194,7 +194,7 @@ private:
 
   const MessageType type_;
   const int frequency_;
-  const std::vector<long long> target;
+  const std::vector<long long> targets_;
 };
 
 constexpr std::pair<const std::string_view, SX1276> ADVERTISER_INTERFACES[] = {
