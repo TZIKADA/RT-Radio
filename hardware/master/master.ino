@@ -217,18 +217,6 @@ public:
             MessageBufferHandle_t messages)
       : name_(name), radio_(radio), messages_(messages) {}
 
-  bool enqueue(const Message &message) {
-    const auto payload = message.export_payload();
-
-    return xMessageBufferSend(runtime::messages, payload.data(), payload.size(),
-                              portMAX_DELAY) == payload.size();
-  }
-
-  size_t dequeue(unsigned char *buffer, size_t buffer_size) {
-    return xMessageBufferReceive(runtime::messages, buffer, buffer_size,
-                                 portMAX_DELAY);
-  }
-
   Status status() const { return status_; }
 };
 
@@ -408,7 +396,6 @@ bool load_users() {
   }
   return true;
 }
-
 void load_advertisers() {
   for (auto &[name, radio] : ADVERTISER_MODULES) {
     interfaces.emplace_back(name, radio);
@@ -421,6 +408,17 @@ void load_listeners() {
 }
 
 MessageBufferHandle_t messages = xMessageBufferCreate(BUFFER_SIZE);
+
+bool enqueue(const Message &message) {
+  const auto payload = message.export_payload();
+
+  return xMessageBufferSend(runtime::messages, payload.data(), payload.size(),
+                            portMAX_DELAY) == payload.size();
+}
+size_t dequeue(unsigned char *buffer, size_t buffer_size) {
+  return xMessageBufferReceive(runtime::messages, buffer, buffer_size,
+                               portMAX_DELAY);
+}
 
 std::array<std::vector<std::size_t>, std::size(listeners)> listeners_to_users;
 std::array<uint32_t, std::size(listeners)> listeners_to_frequencies;
