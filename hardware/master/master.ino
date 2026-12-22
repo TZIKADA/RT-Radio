@@ -197,9 +197,8 @@ private:
   const std::vector<long long> targets_;
 };
 
-std::pair<std::string_view, SX1276> ADVERTISER_INTERFACES[] =
-    {
-        {"advertiser1", SX1276(new Module(21, 22, 25, 26))},
+std::pair<std::string_view, SX1276> ADVERTISER_INTERFACES[] = {
+    {"advertiser1", SX1276(new Module(21, 22, 25, 26))},
 };
 std::pair<std::string_view, SX1276> LISTENER_INTERFACES[] = {
     {"listener1", SX1276(new Module(27, 32, 33, 35))},
@@ -421,7 +420,8 @@ size_t dequeue(unsigned char *buffer, size_t buffer_size) {
                                portMAX_DELAY);
 }
 
-std::array<std::vector<std::size_t>, std::size(LISTENER_INTERFACES)> listeners_to_users;
+std::array<std::vector<std::size_t>, std::size(LISTENER_INTERFACES)>
+    listeners_to_users;
 std::array<uint32_t, std::size(LISTENER_INTERFACES)> listeners_to_frequencies;
 
 } // namespace runtime
