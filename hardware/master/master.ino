@@ -193,7 +193,6 @@ private:
   const std::string name_;
   const SX1276 radio_;
   Status status_;
-  uint32_t frequency_;
   ConfigLoRa_t config() const { return ConfigLoRa_t{.frequency = frequency_}; }
 
 public:
