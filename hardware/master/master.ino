@@ -193,15 +193,12 @@ public:
   Status status() { return status_; }
 };
 
-// --- Messages ---
 //   News:   [type][frequency][user ids]
 //   Wakeup: [type][user id]
-
 enum class MessageType : unsigned char {
   News,
   Wakeup,
 };
-
 class Message {
 public:
   std::vector<unsigned char> export_payload() const {
