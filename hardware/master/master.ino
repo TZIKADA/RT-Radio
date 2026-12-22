@@ -122,23 +122,23 @@ enum class Protocol {
 
 class Device {
 private:
-  const long long id_;
-  const std::string name_;
+  long long id_;
+  std::string name_;
 
 public:
   Device(long long id, std::string name) : id_(id), name_(std::move(name)) {}
 
   long long id() const { return id_; }
 
-  std::string name() const { return name_; }
+  const std::string &name() const { return name_; }
 };
 
 class User {
 private:
-  const long long id_;
-  const std::string name_;
-  const Protocol protocol_;
-  const std::vector<Device> devices_;
+  long long id_;
+  std::string name_;
+  Protocol protocol_;
+  std::vector<Device> devices_;
   Status status_;
 
 public:
@@ -149,13 +149,14 @@ public:
 
   long long id() const { return id_; }
 
-  std::string name() const { return name_; }
+  const std::string &name() const { return name_; }
 
   Protocol protocol() const { return protocol_; }
 
-  std::vector<Device> devices() const { return devices_; }
+  const std::vector<Device> &devices() const { return devices_; }
 
-  Status status() const { return status_; }
+  const Status &status() const { return status_; }
+  Status &status() { return status_; }
 };
 
 //   News:   [type][frequency][user ids]
