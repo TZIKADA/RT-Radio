@@ -114,7 +114,7 @@ public:
 
 class Timer {
 private:
-  time_point start_time_{};
+  std::chrono::steady_clock::time_point start_time_{};
 
 public:
   void start() { start_time_ = std::chrono::steady_clock::now(); }
