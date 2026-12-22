@@ -161,7 +161,7 @@ public:
 
 //   News:   [type][frequency][user ids]
 //   Wakeup: [type][user id]
-enum class MessageType : unsigned char {
+enum class MessageType {
   News,
   Wakeup,
 };
@@ -172,7 +172,7 @@ public:
 
   std::vector<unsigned char> export_payload() const {
     std::vector<unsigned char> payload;
-    payload.push_back(type_);
+    payload.push_back(static_cast<unsigned char>(type_));
 
     if (type_ == MessageType::News)
       append_bytes(payload, frequency_);
