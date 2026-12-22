@@ -209,11 +209,10 @@ private:
   std::string name_;
   SX1276 radio_;
   Status status_;
-  ConfigLoRa_t config() const { return ConfigLoRa_t{.frequency = frequency_}; }
 
 public:
   Interface(std::string_view name, const SX1276 &radio)
-      : name_(name), radio_(radio), messages_(messages) {}
+      : name_(name), radio_(radio) {}
 
   Status status() const { return status_; }
 };
