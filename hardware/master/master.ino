@@ -405,7 +405,7 @@ void load_advertisers() {
 }
 void load_listeners() {
   for (auto &[name, radio] : LISTENER_INTERFACES) {
-    listners.emplace_back(name, radio);
+    listeners.emplace_back(name, radio);
   }
 }
 
