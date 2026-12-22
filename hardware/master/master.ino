@@ -4,6 +4,9 @@
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 
+#include "freertos/FreeRTOS.h"
+#include "freertos/message_buffer.h"
+
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -196,6 +199,17 @@ private:
   ConfigLoRa_t config() const { return ConfigLoRa_t{.frequency = frequency_}; }
 
 public:
+  bool enqueue(const Message &message) {
+    const auto payload = message.export_payload();
+
+    return xMessageBufferSend(runtime::messages, payload.data(), payload.size(),
+                              portMAX_DELAY) == payload.size();
+  }
+
+  size_t dequeue(unsigned char *buffer, size_t buffer_size) {
+    return xMessageBufferReceive(runtime::messages, buffer, buffer_size, portMAX_DELAY);
+  }
+
   bool enqueue_wakeup() {}
 
   void enqueue_news() {}
@@ -392,6 +406,8 @@ void load_listeners() {
     interfaces.emplace_back(name, radio);
   }
 }
+
+MessageBufferHandle_t messages = xMessageBufferCreate(BUFFER_SIZE);
 
 std::array<std::vector<std::size_t>, std::size(listeners)> listeners_to_users;
 std::array<uint32_t, std::size(listeners)> listeners_to_frequencies;
