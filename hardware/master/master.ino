@@ -167,6 +167,9 @@ enum class MessageType : unsigned char {
 };
 class Message {
 public:
+  Message(MessageType type, int frequency, std::vector<long long> targets)
+      : type_(type), frequency_(frequency), target_(std::move(targets)) {}
+
   std::vector<unsigned char> export_payload() const {
     std::vector<unsigned char> payload;
     payload.push_back(type_);
