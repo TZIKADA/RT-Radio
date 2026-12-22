@@ -229,12 +229,6 @@ public:
                                  portMAX_DELAY);
   }
 
-  bool enqueue_wakeup() {}
-
-  void enqueue_news() {}
-
-  uint32_t frequency() { return frequency_; }
-
   Status status() const { return status_; }
 };
 
