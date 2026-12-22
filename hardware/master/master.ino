@@ -309,7 +309,7 @@ private:
     if (protocol == "radiohead") {
       return Protocol::RadioHead;
     }
-    return Protocol::Mistry
+    return Protocol::Mistry;
   }
 
   static Device parse_device(JsonObject row) {
