@@ -375,6 +375,9 @@ std::vector<User> users;
 std::array<Interface, std::size(ADVERTISER_INTERFACES)> advertisers;
 std::array<Interface, std::size(LISTENER_INTERFACES)> listeners;
 
+std::array<std::vector<std::size_t>, std::size(listeners)> listeners_to_users;
+std::array<uint32_t, std::size(listeners)> listeners_to_frequencies;
+
 bool load_users() {
   if (!supabase.fetch_users(users)) {
     Log::error("Failed to load users/devices from Supabase");
