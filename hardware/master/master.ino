@@ -128,6 +128,9 @@ public:
   }
 };
 
+constexpr unsigned int MAX_FAILED_COUNT = 3;
+constexpr unsigned int LOAD_SMOOTHING_FACTOR = 15;
+
 class Status {
 private:
   Timer timer_{};
