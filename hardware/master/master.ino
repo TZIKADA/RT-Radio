@@ -25,12 +25,6 @@
 #include <utility>
 #include <vector>
 
-// =============
-// Configuration
-// =============
-
-constexpr unsigned long SERIAL_BAUD = 115200;
-
 // ========
 // Services
 // ========
@@ -378,6 +372,7 @@ public:
 // Runtime
 // =======
 
+constexpr unsigned long SERIAL_BAUD = 115200;
 constexpr size_t MESSAGE_BUFFER_SIZE = 1024;
 
 namespace runtime {
