@@ -381,6 +381,8 @@ public:
 // Runtime
 // =======
 
+constexpr size_t MESSAGE_BUFFER_SIZE = 1024;
+
 namespace runtime {
 
 SupabaseFetcher supabase;
@@ -407,7 +409,7 @@ void load_listeners() {
   }
 }
 
-MessageBufferHandle_t messages = xMessageBufferCreate(BUFFER_SIZE);
+MessageBufferHandle_t messages = xMessageBufferCreate(MESSAGE_BUFFER_SIZE);
 
 bool enqueue(const Message &message) {
   const auto payload = message.export_payload();
