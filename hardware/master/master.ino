@@ -190,12 +190,11 @@ constexpr std::pair<const std::string_view, SX1276> LISTENER_INTERFACES[] = {
 };
 class Interface {
 private:
-  ConfigLoRa_t config() const { return ConfigLoRa_t{.frequency = frequency_}; }
-
   const std::string name_;
   const SX1276 radio_;
   Status status_;
   uint32_t frequency_;
+  ConfigLoRa_t config() const { return ConfigLoRa_t{.frequency = frequency_}; }
 
 public:
   bool enqueue_wakeup() {}
