@@ -188,12 +188,12 @@ private:
   const std::vector<long long> target;
 };
 
-constexpr std::pair<const std::string_view, SX1278> ADVERTISER_INTERFACES[] = {
-    {"advertiser1", SX1278(new Module(21, 22, 25, 26))},
+constexpr std::pair<const std::string_view, SX1276> ADVERTISER_INTERFACES[] = {
+    {"advertiser1", SX1276(new Module(21, 22, 25, 26))},
 };
-constexpr std::pair<const std::string_view, SX1278> LISTENER_INTERFACES[] = {
-    {"listener1", SX1278(new Module(27, 32, 33, 35))},
-    {"listener2", SX1278(new Module(4, 13, 14, 34))},
+constexpr std::pair<const std::string_view, SX1276> LISTENER_INTERFACES[] = {
+    {"listener1", SX1276(new Module(27, 32, 33, 35))},
+    {"listener2", SX1276(new Module(4, 13, 14, 34))},
 };
 class Interface {
 private:
