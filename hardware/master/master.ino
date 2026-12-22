@@ -165,9 +165,11 @@ private:
   const std::string name_;
 
 public:
-  long long id() const { return id_; }
+  long long id() { return id_; }
 
-  const std::string &name() const { return name_; }
+  std::string name() { return name_; }
+};
+
 class User {
 private:
   const long long id_;
