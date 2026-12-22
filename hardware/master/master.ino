@@ -424,3 +424,14 @@ std::array<std::vector<std::size_t>, std::size(LISTENER_INTERFACES)>
 std::array<uint32_t, std::size(LISTENER_INTERFACES)> listeners_to_frequencies;
 
 } // namespace runtime
+
+void setup() {
+  Serial.begin(SERIAL_BAUD);
+
+  runtime::load_advertisers();
+  runtime::load_listeners();
+
+  runtime::load_users();
+}
+
+void loop() { vTaskDelete(nullptr); }
