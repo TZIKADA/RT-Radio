@@ -121,8 +121,6 @@ private:
   const std::string name_;
 
 public:
-  Device(long long id, std::string name) : id_(id), name_(std::move(name)) {}
-
   long long id() const { return id_; }
 
   std::string name() const { return name_; }
@@ -137,11 +135,6 @@ private:
   Status status_;
 
 public:
-  User(long long id, std::string name, Protocol protocol,
-       std::vector<Device> devices)
-      : id_(id), name_(std::move(name)), protocol_(protocol),
-        devices_(std::move(devices)) {}
-
   long long id() const { return id_; }
 
   std::string name() const { return name_; }
