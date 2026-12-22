@@ -136,9 +136,11 @@ private:
   const std::string name_;
 
 public:
-  long long id() { return id_; }
+  Device(long long id, std::string name) : id_(id), name_(std::move(name)) {}
 
-  std::string name() { return name_; }
+  long long id() const { return id_; }
+
+  std::string name() const { return name_; }
 };
 
 class User {
@@ -150,15 +152,20 @@ private:
   Status status_;
 
 public:
-  long long id() { return id_; }
+  User(long long id, std::string name, Protocol protocol,
+       std::vector<Device> devices)
+      : id_(id), name_(std::move(name)), protocol_(protocol),
+        devices_(std::move(devices)) {}
 
-  std::string name() { return name_; }
+  long long id() const { return id_; }
 
-  Protocol protocol() { return protocol_; }
+  std::string name() const { return name_; }
 
-  std::vector<Device> devices() { return devices_; }
+  Protocol protocol() const { return protocol_; }
 
-  Status status() { return status_; }
+  std::vector<Device> devices() const { return devices_; }
+
+  Status status() const { return status_; }
 };
 
 //   News:   [type][frequency][user ids]
