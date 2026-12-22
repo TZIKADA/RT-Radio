@@ -192,3 +192,41 @@ public:
 
   Status status() { return status_; }
 };
+
+// --- Messages ---
+//   News:   [type][frequency][user ids]
+//   Wakeup: [type][user id]
+
+enum class MessageType : unsigned char {
+  News,
+  Wakeup,
+};
+
+class Message {
+public:
+  std::vector<unsigned char> export_payload() const {
+    std::vector<unsigned char> payload;
+    payload.push_back(type_);
+
+    if (type_ == MessageType::News)
+      append_bytes(payload, frequency_);
+
+    for (long long target : target_)
+      append_bytes(payload, target);
+
+    return payload;
+  }
+
+private:
+  template <typename T>
+  static void append_bytes(std::vector<unsigned char> &out, const T &value) {
+    const auto bytes = std::bit_cast<std::array<std::byte, sizeof(T)>>(value);
+    for (std::byte b : bytes) {
+      out.push_back(static_cast<unsigned char>(b));
+    }
+  }
+
+  const MessageType type_;
+  const int frequency_;
+  const std::vector<long long> target;
+};
