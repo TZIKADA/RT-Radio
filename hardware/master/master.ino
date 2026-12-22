@@ -421,7 +421,7 @@ size_t dequeue(unsigned char *buffer, size_t buffer_size) {
                                portMAX_DELAY);
 }
 
-std::array<std::vector<std::size_t>, std::size(listeners)> listeners_to_users;
-std::array<uint32_t, std::size(listeners)> listeners_to_frequencies;
+std::array<std::vector<std::size_t>, std::size(LISTENER_INTERFACES)> listeners_to_users;
+std::array<uint32_t, std::size(LISTENER_INTERFACES)> listeners_to_frequencies;
 
 } // namespace runtime
