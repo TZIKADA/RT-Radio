@@ -206,8 +206,8 @@ constexpr std::pair<const std::string_view, SX1276> LISTENER_INTERFACES[] = {
 };
 class Interface {
 private:
-  const std::string name_;
-  const SX1276 radio_;
+  std::string name_;
+  SX1276 radio_;
   Status status_;
   ConfigLoRa_t config() const { return ConfigLoRa_t{.frequency = frequency_}; }
 
