@@ -188,10 +188,10 @@ private:
   const std::vector<long long> target;
 };
 
-constexpr std::pair<const std::string_view, SX1278> ADVERTISER_MODULES[] = {
+constexpr std::pair<const std::string_view, SX1278> ADVERTISER_INTERFACES[] = {
     {"advertiser1", SX1278(new Module(21, 22, 25, 26))},
 };
-constexpr std::pair<const std::string_view, SX1278> LISTENER_MODULES[] = {
+constexpr std::pair<const std::string_view, SX1278> LISTENER_INTERFACES[] = {
     {"listener1", SX1278(new Module(27, 32, 33, 35))},
     {"listener2", SX1278(new Module(4, 13, 14, 34))},
 };
@@ -380,7 +380,8 @@ namespace runtime {
 SupabaseFetcher supabase;
 
 std::vector<User> users;
-std::vector<Interface> interfaces;
+std::array<Interface, std::size(ADVERTISER_INTERFACES)> advertisers;
+std::array<Interface, std::size(LISTENER_INTERFACES)> listeners;
 
 bool load_users() {
   if (!supabase.fetch_users(users)) {
@@ -388,6 +389,17 @@ bool load_users() {
     return false;
   }
   return true;
+}
+
+void load_advertisers() {
+  for (auto &[name, radio] : ADVERTISER_MODULES) {
+    interfaces.emplace_back(name, radio);
+  }
+}
+void load_listeners() {
+  for (auto &[name, radio] : LISTENER_MODULES) {
+    interfaces.emplace_back(name, radio);
+  }
 }
 
 } // namespace runtime
