@@ -213,8 +213,7 @@ private:
   ConfigLoRa_t config() const { return ConfigLoRa_t{.frequency = frequency_}; }
 
 public:
-  Interface(std::string_view name, const SX1276 &radio,
-            MessageBufferHandle_t messages)
+  Interface(std::string_view name, const SX1276 &radio)
       : name_(name), radio_(radio), messages_(messages) {}
 
   Status status() const { return status_; }
