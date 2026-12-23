@@ -263,6 +263,12 @@ public:
 
     payload.resize(std::min(radio_.getPacketLength(), payload.size()));
 
+    if (payload.empty() ||
+        (payload[0] == static_cast<unsigned char>(MessageType::News) &&
+         payload.size() < 1 + sizeof(int))) {
+      return std::nullopt;
+    }
+
     return Message(payload);
   }
 
