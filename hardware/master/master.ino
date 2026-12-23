@@ -517,25 +517,42 @@ bool enqueue(const uint32_t frequency, const Message message,
              TickType_t timeout = portMAX_DELAY) {
   auto item = std::make_unique<std::pair<std::uint32_t, Message>>(
       frequency, std::move(message));
+// =============
+// Message queue
+// =============
 
-  std::pair<std::uint32_t, Message> *raw = item.get();
+class MessageQueue {
+public:
+  using Item = std::pair<std::uint32_t, Message>; // frequency, message
 
-  if (xQueueSend(messages, &raw, timeout) != pdPASS) {
-    return false;
+  MessageQueue()
+      : handle_(xQueueCreate(MESSAGE_QUEUE_LENGTH, sizeof(Item *))) {}
+  MessageQueue(const MessageQueue &) = delete;
+  MessageQueue &operator=(const MessageQueue &) = delete;
+
+  bool enqueue(std::uint32_t frequency, Message message,
+               TickType_t timeout = portMAX_DELAY) {
+    auto item = std::make_unique<Item>(frequency, std::move(message));
+    Item *raw = item.get();
+    if (xQueueSend(handle_, &raw, timeout) != pdPASS) {
+      return false;
+    }
+    item.release();
+    return true;
   }
-  item.release();
-  return true;
-}
 
-std::unique_ptr<std::pair<std::uint32_t, Message>>
-dequeue(TickType_t timeout = portMAX_DELAY) {
-  std::pair<std::uint32_t, Message> *raw = nullptr;
-
-  if (xQueueReceive(messages, &raw, timeout) != pdPASS) {
-    return nullptr;
+  std::unique_ptr<Item> dequeue(TickType_t timeout = portMAX_DELAY) {
+    Item *raw = nullptr;
+    if (xQueueReceive(handle_, &raw, timeout) != pdPASS) {
+      return nullptr;
+    }
+    return std::unique_ptr<Item>(raw);
   }
-  return std::unique_ptr<std::pair<std::uint32_t, Message>>(raw);
-}
+
+private:
+  QueueHandle_t handle_;
+};
+
 // =======
 // Runtime
 // =======
@@ -548,6 +565,7 @@ InterfaceList advertisers;
 InterfaceList listeners;
 
 UserList users;
+MessageQueue messages;
 
 std::array<std::vector<std::size_t>, std::size(LISTENER_INTERFACES)>
     listeners_to_users;
