@@ -164,6 +164,12 @@ public:
   Message(MessageType type, int frequency, std::vector<long long> targets)
       : type_(type), frequency_(frequency), targets_(std::move(targets)) {}
 
+  Message(const std::vector<unsigned char> &payload)
+      : type_(static_cast<MessageType>(payload[0])),
+        frequency_(type_ == MessageType::News ? read_bytes<int>(payload, 1)
+                                              : 0),
+        targets_(read_targets(payload, header_size(type_))) {}
+
   std::vector<unsigned char> export_payload() const {
     std::vector<unsigned char> payload;
     payload.push_back(static_cast<unsigned char>(type_));
