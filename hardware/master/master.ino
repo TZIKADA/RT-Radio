@@ -436,6 +436,9 @@ public:
 // Runtime
 // =======
 
+volatile bool packet_ready[std::size(LISTENER_INTERFACES)];
+template <std::size_t I> void IRAM_ATTR on_packet() { packet_ready[I] = true; }
+
 constexpr unsigned long SERIAL_BAUD = 115200;
 constexpr size_t MESSAGE_BUFFER_SIZE = 1024;
 
