@@ -518,17 +518,12 @@ constexpr const char *WIFI_SSID = "Kinneret College";
 constexpr const char *WIFI_PASSWORD = "";
 constexpr const unsigned long WIFI_POLL_MS = 300;
 
-constexpr std::uint32_t ADVERTISERS_FREQUENCY_POOL[] = {
-    433000000,
-    433500000,
-    434000000,
-    434500000,
-};
 constexpr std::uint32_t LISTENERS_FREQUENCY_POOL[] = {
-    433000000,
-    433500000,
-    434000000,
-    434500000,
+    913600000, 913800000, 914000000, 914200000, 914400000,
+    914600000, 914800000, 915000000, 915200000, 915400000,
+};
+constexpr std::uint32_t ADVERTISERS_FREQUENCY_POOL[] = {
+    915600000, 915800000, 916000000, 916200000, 916400000,
 };
 
 void setup() {
