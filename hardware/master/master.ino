@@ -258,6 +258,10 @@ public:
   Interface(const char *name, const SX1276 &radio)
       : name_(name), radio_(radio) {}
 
+  const std::string &name() const { return name_; }
+
+  Status status() const { return status_; }
+
   bool start_listening(uint32_t frequency) {
     const ConfigLoRa_t config{.frequency = frequency};
     if (radio_.begin(config) != RADIOLIB_ERR_NONE)
@@ -287,8 +291,6 @@ public:
     }
     return Message(payload);
   }
-
-  Status status() const { return status_; }
 };
 
 // ========
