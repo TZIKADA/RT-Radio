@@ -296,10 +296,6 @@ public:
 // Supabase
 // ========
 
-constexpr const std::string_view WIFI_SSID = "Kinneret College";
-constexpr const std::string_view WIFI_PASSWORD = "";
-constexpr const unsigned long WIFI_POLL_MS = 300;
-
 constexpr const std::string_view SUPABASE_URL = "";
 constexpr const std::string_view SUPABASE_API_KEY = "";
 constexpr const std::string_view SUPABASE_AUTH_TOKEN = "";
@@ -448,7 +444,6 @@ public:
 volatile bool packet_ready[std::size(LISTENER_INTERFACES)];
 template <std::size_t I> void IRAM_ATTR on_packet() { packet_ready[I] = true; }
 
-constexpr unsigned long SERIAL_BAUD = 115200;
 constexpr size_t MESSAGE_BUFFER_SIZE = 1024;
 
 namespace runtime {
@@ -497,6 +492,12 @@ std::array<std::vector<std::size_t>, std::size(LISTENER_INTERFACES)>
 std::array<uint32_t, std::size(LISTENER_INTERFACES)> listeners_to_frequencies;
 
 } // namespace runtime
+
+
+constexpr const std::string_view WIFI_SSID = "Kinneret College";
+constexpr const std::string_view WIFI_PASSWORD = "";
+constexpr const unsigned long WIFI_POLL_MS = 300;
+constexpr unsigned long SERIAL_BAUD = 115200;
 
 void setup() {
   Serial.begin(SERIAL_BAUD);
