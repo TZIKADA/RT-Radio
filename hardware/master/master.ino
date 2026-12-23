@@ -234,6 +234,34 @@ public:
   Interface(std::string_view name, const SX1276 &radio)
       : name_(name), radio_(radio) {}
 
+  bool start_listening(uint32_t frequency, void (*on_packet)()) {
+    const ConfigLoRa_t config{.frequency = frequency};
+    if (radio_.begin(config) != RADIOLIB_ERR_NONE)
+      return false;
+    radio_.setIrqAction(on_packet);
+    return radio_.startReceive() == RADIOLIB_ERR_NONE;
+  }
+
+  std::optional<Message> read() {
+    std::vector<unsigned char> payload(RADIOLIB_SX127X_MAX_PACKET_LENGTH);
+    payload.resize(std::min(radio_.getPacketLength(), payload.size()));
+
+    const int16_t state = radio_.readData(payload.data(), payload.size());
+
+    radio_.startReceive();
+
+    if (state != RADIOLIB_ERR_NONE) {
+      if (state != RADIOLIB_ERR_RX_TIMEOUT) {
+        Log::warn("%s: receive failed (%d)", name_.c_str(), state);
+      }
+      return std::nullopt;
+    }
+
+    payload.resize(std::min(radio_.getPacketLength(), payload.size()));
+
+    return Message(payload);
+  }
+
   Status status() const { return status_; }
 };
 
