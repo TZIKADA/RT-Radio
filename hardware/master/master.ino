@@ -447,16 +447,24 @@ public:
   }
 };
 
-// =======
-// Runtime
-// =======
+// ==============
+// Interface List
+// ==============
 
-volatile bool packet_ready[std::size(LISTENER_INTERFACES)];
-template <std::size_t I> void IRAM_ATTR on_packet() { packet_ready[I] = true; }
+class InterfaceList {
+private:
+  std::vector<Interface> interfaces_;
 
-constexpr size_t MESSAGE_QUEUE_LENGTH = 15;
+public:
+  void load(std::span<const InterfaceConfig> config) {
+    interfaces_.clear();
+    for (const auto &[name, radio] : config) {
+      interfaces_.emplace_back(name, radio);
+    }
+  }
 
-namespace runtime {
+  std::vector<Interface> &all() { return interfaces_; }
+};
 
 SupabaseFetcher supabase;
 
@@ -470,17 +478,7 @@ bool load_users(WiFiClientSecure &client) {
   return true;
 }
 
-std::vector<Interface> advertisers;
-std::vector<Interface> listeners;
 
-void load_advertisers() {
-  for (auto &[name, radio] : ADVERTISER_INTERFACES) {
-    advertisers.emplace_back(name, radio);
-  }
-}
-void load_listeners() {
-  for (auto &[name, radio] : LISTENER_INTERFACES) {
-    listeners.emplace_back(name, radio);
   }
 }
 
@@ -510,6 +508,16 @@ dequeue(TickType_t timeout = portMAX_DELAY) {
   }
   return std::unique_ptr<std::pair<std::uint32_t, Message>>(raw);
 }
+// =======
+// Runtime
+// =======
+
+namespace runtime {
+
+
+InterfaceList advertisers;
+InterfaceList listeners;
+
 
 std::array<std::vector<std::size_t>, std::size(LISTENER_INTERFACES)>
     listeners_to_users;
@@ -517,10 +525,10 @@ std::array<std::uint32_t, std::size(LISTENER_INTERFACES)>
     listeners_to_frequencies;
 
 void start_listeners() {
-  for (std::size_t i = 0; i < runtime::listeners.size(); ++i) {
-    if (!runtime::listeners[i].start_listening(
-            runtime::listeners_to_frequencies[i])) {
-      Log::error("%s: could not start listening", listeners[i].name().c_str());
+  auto &list = listeners.all();
+  for (std::size_t i = 0; i < list.size(); ++i) {
+    if (!list[i].start_listening(listeners_to_frequencies[i])) {
+      Log::error("%s: could not start listening", list[i].name().c_str());
     }
   }
 }
@@ -544,13 +552,12 @@ constexpr std::uint32_t ADVERTISERS_FREQUENCY_POOL[] = {
 void setup() {
   Serial.begin(SERIAL_BAUD);
 
-  runtime::load_advertisers();
-  runtime::load_listeners();
-
   WiFiClientSecure client;
   client.setInsecure();
   client.setTimeout(HTTP_TIMEOUT_MS);
   client.setHandshakeTimeout(SSL_HANDSHAKE_TIMEOUT_S);
+  runtime::advertisers.load(ADVERTISER_INTERFACES);
+  runtime::listeners.load(LISTENER_INTERFACES);
 
   runtime::load_users(client);
 
