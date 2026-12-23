@@ -1,4 +1,5 @@
 #include "include/Config.h"
+#include "include/Middleware.h"
 #include "include/Runtime.h"
 
 #include <WiFiClientSecure.h>
