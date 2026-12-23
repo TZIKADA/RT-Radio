@@ -65,6 +65,10 @@ public:
   }
 };
 
+// =====
+// Timer
+// =====
+
 class Timer {
 private:
   std::chrono::steady_clock::time_point start_time_{};
@@ -105,15 +109,9 @@ public:
   bool is_up() const { return failed_count_ < MAX_FAILED_COUNT; }
 };
 
-// ==========
-// Data Model
-// ==========
-
-enum class Protocol {
-  Mistry,
-  RadioHead,
-  RadioLib,
-};
+// ======
+// Device
+// ======
 
 class Device {
 private:
@@ -129,6 +127,15 @@ public:
   const std::string &name() const { return name_; }
 };
 
+// ====
+// User
+// ====
+
+enum class Protocol {
+  Mistry,
+  RadioHead,
+  RadioLib,
+};
 class User {
 private:
   std::uint64_t id_;
@@ -155,8 +162,12 @@ public:
   Status &status() { return status_; }
 };
 
-//   News:   [type][frequency][user ids]
-//   Wakeup: [type][user id]
+// =======
+// Message
+// =======
+//  News:   [type][frequency][user ids]
+//  Wakeup: [type][user id]
+
 enum class MessageType {
   News,
   Wakeup,
@@ -236,11 +247,15 @@ public:
 
     const std::size_t body = payload.size() - header;
     if (type == MessageType::Wakeup) {
-      return body == sizeof(std::uint64_t); // exactly one ID
+      return body == sizeof(std::uint64_t);
     }
-    return body % sizeof(std::uint64_t) == 0; // whole IDs only
+    return body % sizeof(std::uint64_t) == 0;
   }
 };
+
+// =========
+// Interface
+// =========
 
 const std::pair<char *, SX1276> ADVERTISER_INTERFACES[] = {
     {"advertiser1", SX1276(new Module(21, 22, 25, 26))},
