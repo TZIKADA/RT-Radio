@@ -194,9 +194,9 @@ private:
     return targets;
   }
 
-  const MessageType type_;
-  const std::uint32_t frequency_;
-  const std::vector<std::uint64_t> targets_;
+  MessageType type_;
+  std::uint32_t frequency_;
+  std::vector<std::uint64_t> targets_;
 
 public:
   Message(MessageType type, std::uint32_t frequency,
