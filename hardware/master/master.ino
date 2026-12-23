@@ -5,7 +5,7 @@
 #include <WiFiClientSecure.h>
 
 #include "freertos/FreeRTOS.h"
-#include "freertos/message_buffer.h"
+#include "freertos/queue.h"
 
 #include <algorithm>
 #include <array>
@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <iterator>
+#include <memory>
 #include <optional>
 #include <queue>
 #include <string>
@@ -438,7 +439,7 @@ public:
 volatile bool packet_ready[std::size(LISTENER_INTERFACES)];
 template <std::size_t I> void IRAM_ATTR on_packet() { packet_ready[I] = true; }
 
-constexpr size_t MESSAGE_BUFFER_SIZE = 1024;
+constexpr size_t MESSAGE_QUEUE_LENGTH = 15;
 
 namespace runtime {
 
@@ -468,17 +469,31 @@ void load_listeners() {
   }
 }
 
-MessageBufferHandle_t messages = xMessageBufferCreate(MESSAGE_BUFFER_SIZE);
+QueueHandle_t messages = xQueueCreate(
+    MESSAGE_QUEUE_LENGTH, sizeof(std::pair<std::uint32_t, Message> *));
 
-bool enqueue(const Message &message) {
-  const auto payload = message.export_payload();
+bool enqueue(const uint32_t frequency, const Message message,
+             TickType_t timeout = portMAX_DELAY) {
+  auto item = std::make_unique<std::pair<std::uint32_t, Message>>(
+      frequency, std::move(message));
 
-  return xMessageBufferSend(runtime::messages, payload.data(), payload.size(),
-                            portMAX_DELAY) == payload.size();
+  std::pair<std::uint32_t, Message> *raw = item.get();
+
+  if (xQueueSend(messages, &raw, timeout) != pdPASS) {
+    return false;
+  }
+  item.release();
+  return true;
 }
-size_t dequeue(unsigned char *buffer, size_t buffer_size) {
-  return xMessageBufferReceive(runtime::messages, buffer, buffer_size,
-                               portMAX_DELAY);
+
+std::unique_ptr<std::pair<std::uint32_t, Message>>
+dequeue(TickType_t timeout = portMAX_DELAY) {
+  std::pair<std::uint32_t, Message> *raw = nullptr;
+
+  if (xQueueReceive(messages, &raw, timeout) != pdPASS) {
+    return nullptr;
+  }
+  return std::unique_ptr<std::pair<std::uint32_t, Message>>(raw);
 }
 
 std::array<std::vector<std::size_t>, std::size(LISTENER_INTERFACES)>
@@ -503,7 +518,13 @@ constexpr const char *WIFI_SSID = "Kinneret College";
 constexpr const char *WIFI_PASSWORD = "";
 constexpr const unsigned long WIFI_POLL_MS = 300;
 
-constexpr std::uint32_t FREQUENCY_POOL[] = {
+constexpr std::uint32_t ADVERTISERS_FREQUENCY_POOL[] = {
+    433000000,
+    433500000,
+    434000000,
+    434500000,
+};
+constexpr std::uint32_t LISTENERS_FREQUENCY_POOL[] = {
     433000000,
     433500000,
     434000000,
