@@ -258,11 +258,10 @@ public:
   Interface(const char *name, const SX1276 &radio)
       : name_(name), radio_(radio) {}
 
-  bool start_listening(uint32_t frequency, void (*on_packet)()) {
+  bool start_listening(uint32_t frequency) {
     const ConfigLoRa_t config{.frequency = frequency};
     if (radio_.begin(config) != RADIOLIB_ERR_NONE)
       return false;
-    radio_.setIrqAction(on_packet);
     return radio_.startReceive() == RADIOLIB_ERR_NONE;
   }
 
