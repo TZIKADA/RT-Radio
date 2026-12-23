@@ -481,14 +481,22 @@ size_t dequeue(unsigned char *buffer, size_t buffer_size) {
 
 std::array<std::vector<std::size_t>, std::size(LISTENER_INTERFACES)>
     listeners_to_users;
-std::array<uint32_t, std::size(LISTENER_INTERFACES)> listeners_to_frequencies;
+std::array<std::uint32_t, std::size(LISTENER_INTERFACES)> listeners_to_frequencies;
 
 } // namespace runtime
+
+constexpr unsigned long SERIAL_BAUD = 115200;
 
 constexpr const char *WIFI_SSID = "Kinneret College";
 constexpr const char *WIFI_PASSWORD = "";
 constexpr const unsigned long WIFI_POLL_MS = 300;
-constexpr unsigned long SERIAL_BAUD = 115200;
+
+constexpr std::uint32_t FREQUENCY_POOL[] = {
+    433000000,
+    433500000,
+    434000000,
+    434500000,
+};
 
 void setup() {
   Serial.begin(SERIAL_BAUD);
