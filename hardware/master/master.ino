@@ -120,7 +120,8 @@ private:
   std::string name_;
 
 public:
-  Device(std::uint64_t id, std::string name) : id_(id), name_(std::move(name)) {}
+  Device(std::uint64_t id, std::string name)
+      : id_(id), name_(std::move(name)) {}
 
   std::uint64_t id() const { return id_; }
 
@@ -160,29 +161,6 @@ enum class MessageType {
   Wakeup,
 };
 class Message {
-public:
-  Message(MessageType type, std::uint32_t frequency, std::vector<std::uint64_t> targets)
-      : type_(type), frequency_(frequency), targets_(std::move(targets)) {}
-
-  Message(const std::vector<std::uint8_t> &payload)
-      : type_(static_cast<MessageType>(payload[0])),
-        frequency_(type_ == MessageType::News ? read_bytes<uint32_t>(payload, 1)
-                                              : 0),
-        targets_(read_targets(payload, header_size(type_))) {}
-
-  std::vector<std::uint8_t> export_payload() const {
-    std::vector<std::uint8_t> payload;
-    payload.push_back(static_cast<std::uint8_t>(type_));
-
-    if (type_ == MessageType::News)
-      append_bytes(payload, frequency_);
-
-    for (std::uint64_t target : targets_)
-      append_bytes(payload, target);
-
-    return payload;
-  }
-
 private:
   template <typename T>
   static void append_bytes(std::vector<std::uint8_t> &out, const T &value) {
@@ -193,8 +171,7 @@ private:
   }
 
   template <typename T>
-  static T read_bytes(const std::vector<std::uint8_t> &in,
-                      std::size_t offset) {
+  static T read_bytes(const std::vector<std::uint8_t> &in, std::size_t offset) {
     std::array<std::byte, sizeof(T)> bytes;
     for (std::size_t i = 0; i < sizeof(T); ++i) {
       bytes[i] = static_cast<std::byte>(in[offset + i]);
@@ -219,6 +196,30 @@ private:
   const MessageType type_;
   const std::uint32_t frequency_;
   const std::vector<std::uint64_t> targets_;
+
+public:
+  Message(MessageType type, std::uint32_t frequency,
+          std::vector<std::uint64_t> targets)
+      : type_(type), frequency_(frequency), targets_(std::move(targets)) {}
+
+  Message(const std::vector<std::uint8_t> &payload)
+      : type_(static_cast<MessageType>(payload[0])),
+        frequency_(type_ == MessageType::News ? read_bytes<uint32_t>(payload, 1)
+                                              : 0),
+        targets_(read_targets(payload, header_size(type_))) {}
+
+  std::vector<std::uint8_t> export_payload() const {
+    std::vector<std::uint8_t> payload;
+    payload.push_back(static_cast<std::uint8_t>(type_));
+
+    if (type_ == MessageType::News)
+      append_bytes(payload, frequency_);
+
+    for (std::uint64_t target : targets_)
+      append_bytes(payload, target);
+
+    return payload;
+  }
 };
 
 const std::pair<std::string_view, SX1276> ADVERTISER_INTERFACES[] = {
