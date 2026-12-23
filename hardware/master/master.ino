@@ -116,32 +116,32 @@ enum class Protocol {
 
 class Device {
 private:
-  long long id_;
+  std::uint64_t id_;
   std::string name_;
 
 public:
-  Device(long long id, std::string name) : id_(id), name_(std::move(name)) {}
+  Device(std::uint64_t id, std::string name) : id_(id), name_(std::move(name)) {}
 
-  long long id() const { return id_; }
+  std::uint64_t id() const { return id_; }
 
   const std::string &name() const { return name_; }
 };
 
 class User {
 private:
-  long long id_;
+  std::uint64_t id_;
   std::string name_;
   Protocol protocol_;
   std::vector<Device> devices_;
   Status status_;
 
 public:
-  User(long long id, std::string name, Protocol protocol,
+  User(std::uint64_t id, std::string name, Protocol protocol,
        std::vector<Device> devices)
       : id_(id), name_(std::move(name)), protocol_(protocol),
         devices_(std::move(devices)) {}
 
-  long long id() const { return id_; }
+  std::uint64_t id() const { return id_; }
 
   const std::string &name() const { return name_; }
 
@@ -161,23 +161,23 @@ enum class MessageType {
 };
 class Message {
 public:
-  Message(MessageType type, int frequency, std::vector<long long> targets)
+  Message(MessageType type, std::uint32_t frequency, std::vector<std::uint64_t> targets)
       : type_(type), frequency_(frequency), targets_(std::move(targets)) {}
 
-  Message(const std::vector<unsigned char> &payload)
+  Message(const std::vector<std::uint8_t> &payload)
       : type_(static_cast<MessageType>(payload[0])),
-        frequency_(type_ == MessageType::News ? read_bytes<int>(payload, 1)
+        frequency_(type_ == MessageType::News ? read_bytes<uint32_t>(payload, 1)
                                               : 0),
         targets_(read_targets(payload, header_size(type_))) {}
 
-  std::vector<unsigned char> export_payload() const {
-    std::vector<unsigned char> payload;
-    payload.push_back(static_cast<unsigned char>(type_));
+  std::vector<std::uint8_t> export_payload() const {
+    std::vector<std::uint8_t> payload;
+    payload.push_back(static_cast<std::uint8_t>(type_));
 
     if (type_ == MessageType::News)
       append_bytes(payload, frequency_);
 
-    for (long long target : targets_)
+    for (std::uint64_t target : targets_)
       append_bytes(payload, target);
 
     return payload;
@@ -185,15 +185,15 @@ public:
 
 private:
   template <typename T>
-  static void append_bytes(std::vector<unsigned char> &out, const T &value) {
+  static void append_bytes(std::vector<std::uint8_t> &out, const T &value) {
     const auto bytes = std::bit_cast<std::array<std::byte, sizeof(T)>>(value);
     for (std::byte b : bytes) {
-      out.push_back(static_cast<unsigned char>(b));
+      out.push_back(static_cast<std::uint8_t>(b));
     }
   }
 
   template <typename T>
-  static T read_bytes(const std::vector<unsigned char> &in,
+  static T read_bytes(const std::vector<std::uint8_t> &in,
                       std::size_t offset) {
     std::array<std::byte, sizeof(T)> bytes;
     for (std::size_t i = 0; i < sizeof(T); ++i) {
@@ -203,22 +203,22 @@ private:
   }
 
   static std::size_t header_size(MessageType type) {
-    return type == MessageType::News ? 1 + sizeof(int) : 1;
+    return type == MessageType::News ? 1 + sizeof(std::uint32_t) : 1;
   }
 
-  static std::vector<long long>
-  read_targets(const std::vector<unsigned char> &in, std::size_t offset) {
-    std::vector<long long> targets;
-    for (; offset + sizeof(long long) <= in.size();
-         offset += sizeof(long long)) {
-      targets.push_back(read_bytes<long long>(in, offset));
+  static std::vector<std::uint64_t>
+  read_targets(const std::vector<std::uint8_t> &in, std::size_t offset) {
+    std::vector<std::uint64_t> targets;
+    for (; offset + sizeof(std::uint64_t) <= in.size();
+         offset += sizeof(std::uint64_t)) {
+      targets.push_back(read_bytes<std::uint64_t>(in, offset));
     }
     return targets;
   }
 
   const MessageType type_;
-  const int frequency_;
-  const std::vector<long long> targets_;
+  const std::uint32_t frequency_;
+  const std::vector<std::uint64_t> targets_;
 };
 
 const std::pair<std::string_view, SX1276> ADVERTISER_INTERFACES[] = {
@@ -261,11 +261,9 @@ public:
       return std::nullopt;
     }
 
-    payload.resize(std::min(radio_.getPacketLength(), payload.size()));
-
     if (payload.empty() ||
-        (payload[0] == static_cast<unsigned char>(MessageType::News) &&
-         payload.size() < 1 + sizeof(int))) {
+        (payload[0] == static_cast<std::uint8_t>(MessageType::News) &&
+         payload.size() < 1 + sizeof(std::uint32_t))) {
       return std::nullopt;
     }
 
@@ -279,18 +277,18 @@ public:
 // Supabase
 // ========
 
-constexpr const char *WIFI_SSID = "Kinneret College";
-constexpr const char *WIFI_PASSWORD = "";
-constexpr unsigned long WIFI_POLL_MS = 300;
+constexpr const std::string_view WIFI_SSID = "Kinneret College";
+constexpr const std::string_view WIFI_PASSWORD = "";
+constexpr const unsigned long WIFI_POLL_MS = 300;
 
-constexpr const char *SUPABASE_URL = "";
-constexpr const char *SUPABASE_API_KEY = "";
-constexpr const char *SUPABASE_AUTH_TOKEN = "";
+constexpr const std::string_view SUPABASE_URL = "";
+constexpr const std::string_view SUPABASE_API_KEY = "";
+constexpr const std::string_view SUPABASE_AUTH_TOKEN = "";
 
-constexpr unsigned long HTTP_TIMEOUT_MS = 10000;
-constexpr int SSL_HANDSHAKE_TIMEOUT_S = 5;
-constexpr const char *USERS_TABLE = "users";
-constexpr const char *USERS_QUERY =
+constexpr const unsigned long HTTP_TIMEOUT_MS = 10000;
+constexpr const int SSL_HANDSHAKE_TIMEOUT_S = 5;
+constexpr const std::string_view USERS_TABLE = "users";
+constexpr const std::string_view USERS_QUERY =
     "select=id,name,protocol,devices!inner(id,name)&"
     "active=eq.true&order=id&devices.order=id";
 class SupabaseFetcher {
