@@ -2,6 +2,7 @@
 
 #include <RadioLib.h>
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <utility>
@@ -25,6 +26,9 @@ constexpr const char *USERS_TABLE = "users";
 constexpr const char *USERS_QUERY =
     "select=id,name,protocol,devices!inner(id,name)&"
     "active=eq.true&order=id&devices.order=id";
+
+// Listeners
+constexpr std::chrono::milliseconds INTERFACE_TIMEOUT{30000};
 
 // Message queue
 constexpr std::size_t MESSAGE_QUEUE_LENGTH = 15;
