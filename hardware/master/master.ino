@@ -457,6 +457,7 @@ public:
 class InterfaceList {
 private:
   std::vector<Interface> interfaces_;
+  std::size_t current_ = 0;
 
 public:
   void load(std::span<const InterfaceConfig> config) {
@@ -467,6 +468,17 @@ public:
   }
 
   std::vector<Interface> &all() { return interfaces_; }
+
+  Interface *current() {
+    return interfaces_.empty() ? nullptr : &interfaces_[current_];
+  }
+
+  Interface *next() {
+    if (!interfaces_.empty()) {
+      current_ = (current_ + 1) % interfaces_.size();
+    }
+    return current();
+  }
 };
 
 // =========
@@ -476,6 +488,7 @@ public:
 class UserList {
 private:
   std::vector<User> users_;
+  std::size_t current_ = 0;
 
 public:
   bool load(SupabaseFetcher &supabase, WiFiClientSecure &client) {
@@ -487,6 +500,15 @@ public:
   }
 
   std::vector<User> &all() { return users_; }
+
+  User *current() { return users_.empty() ? nullptr : &users_[current_]; }
+
+  User *next() {
+    if (!users_.empty()) {
+      current_ = (current_ + 1) % users_.size();
+    }
+    return current();
+  }
 };
 
 // ====
