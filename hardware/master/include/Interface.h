@@ -24,7 +24,8 @@ public:
 
   const std::string &name() const { return name_; }
 
-  InterfaceStatus &status() const { return status_; }
+  const InterfaceStatus &status() const { return status_; }
+  InterfaceStatus &status() { return status_; }
 
   bool start_listening(std::uint32_t frequency) {
     const ConfigLoRa_t config{.frequency = frequency};

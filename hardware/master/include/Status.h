@@ -36,6 +36,7 @@ public:
   void add_fail() { ++failed_count_; }
   void reset_fails() { failed_count_ = 0; }
   bool is_up() const { return failed_count_ < MAX_FAILED_COUNT; }
+  bool exceeded_fails() const { return failed_count_ > MAX_FAILED_COUNT; }
 };
 
 class UserStatus {

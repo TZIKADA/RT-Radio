@@ -63,6 +63,8 @@ public:
                        : 0),
         targets_(read_targets(payload, header_size(type_))) {}
 
+  MessageType type() const { return type_; }
+
   std::vector<std::uint8_t> export_payload() const {
     std::vector<std::uint8_t> payload;
     payload.push_back(static_cast<std::uint8_t>(type_));
