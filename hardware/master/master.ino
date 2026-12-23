@@ -186,6 +186,26 @@ private:
     }
   }
 
+  template <typename T>
+  static T read_bytes(const std::vector<unsigned char> &in,
+                      std::size_t offset) {
+    std::array<std::byte, sizeof(T)> bytes;
+    for (std::size_t i = 0; i < sizeof(T); ++i) {
+      bytes[i] = static_cast<std::byte>(in[offset + i]);
+    }
+    return std::bit_cast<T>(bytes);
+  }
+
+  static std::vector<long long>
+  read_targets(const std::vector<unsigned char> &in, std::size_t offset) {
+    std::vector<long long> targets;
+    for (; offset + sizeof(long long) <= in.size();
+         offset += sizeof(long long)) {
+      targets.push_back(read_bytes<long long>(in, offset));
+    }
+    return targets;
+  }
+
   const MessageType type_;
   const int frequency_;
   const std::vector<long long> targets_;
