@@ -478,12 +478,32 @@ bool load_users(WiFiClientSecure &client) {
   return true;
 }
 
+// ====
+// WiFi
+// ====
 
+constexpr const char *WIFI_SSID = "Kinneret College";
+constexpr const char *WIFI_PASSWORD = "";
+constexpr unsigned long WIFI_POLL_MS = 300;
+constexpr unsigned long WIFI_TIMEOUT_MS = 15000;
+
+class Wifi {
+public:
+  bool connect() {
+    WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+    const unsigned long start = millis();
+    while (!is_connected()) {
+      if (millis() - start >= WIFI_TIMEOUT_MS) {
+        Log::error("WiFi: could not connect to %s", WIFI_SSID);
+        return false;
+      }
+      delay(WIFI_POLL_MS);
+    }
+    return true;
   }
-}
 
-QueueHandle_t messages = xQueueCreate(
-    MESSAGE_QUEUE_LENGTH, sizeof(std::pair<std::uint32_t, Message> *));
+  bool is_connected() const { return WiFi.status() == WL_CONNECTED; }
+};
 
 bool enqueue(const uint32_t frequency, const Message message,
              TickType_t timeout = portMAX_DELAY) {
@@ -514,6 +534,7 @@ dequeue(TickType_t timeout = portMAX_DELAY) {
 
 namespace runtime {
 
+Wifi wifi;
 
 InterfaceList advertisers;
 InterfaceList listeners;
@@ -537,10 +558,6 @@ void start_listeners() {
 
 constexpr unsigned long SERIAL_BAUD = 115200;
 
-constexpr const char *WIFI_SSID = "Kinneret College";
-constexpr const char *WIFI_PASSWORD = "";
-constexpr const unsigned long WIFI_POLL_MS = 300;
-
 constexpr std::uint32_t LISTENERS_FREQUENCY_POOL[] = {
     913600000, 913800000, 914000000, 914200000, 914400000,
     914600000, 914800000, 915000000, 915200000, 915400000,
@@ -552,14 +569,17 @@ constexpr std::uint32_t ADVERTISERS_FREQUENCY_POOL[] = {
 void setup() {
   Serial.begin(SERIAL_BAUD);
 
-  WiFiClientSecure client;
-  client.setInsecure();
-  client.setTimeout(HTTP_TIMEOUT_MS);
-  client.setHandshakeTimeout(SSL_HANDSHAKE_TIMEOUT_S);
   runtime::advertisers.load(ADVERTISER_INTERFACES);
   runtime::listeners.load(LISTENER_INTERFACES);
 
   runtime::load_users(client);
+  if (runtime::wifi.connect()) {
+    WiFiClientSecure client;
+    client.setInsecure();
+    client.setTimeout(HTTP_TIMEOUT_MS);
+    client.setHandshakeTimeout(SSL_HANDSHAKE_TIMEOUT_S);
+    runtime::users.load(runtime::supabase, client);
+  }
 
   runtime::start_listeners();
 }
