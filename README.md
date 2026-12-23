@@ -40,3 +40,65 @@ rows with database-generated IDs, updates a folder's row when its latest
 release changes, and removes rows for folders with no matching release. The
 database's foreign-key cascade handles any related assignments. Run the
 workflow by hand to refresh Supabase without releasing anything.
+
+```mermaid
+flowchart TB
+    subgraph Sketch["Main Sketch"]
+        SETUP["setup()"]
+        LOOP["loop() -> vTaskDelete"]
+    end
+
+    subgraph Config["Config.h"]
+        CFG["Constants & Pools<br/>WiFi, Supabase, Queue<br/>ADVERTISER_INTERFACES<br/>LISTENER_INTERFACES"]
+    end
+
+    subgraph RuntimeNS["namespace runtime (Runtime.h)"]
+        WIFI["Wifi (external)"]
+        FETCHER["SupabaseFetcher"]
+        USERS["UserList (external)"]
+        QUEUE["MessageQueue"]
+        ADV_LIST["InterfaceList (advertisers)"]
+        LIS_LIST["InterfaceList (listeners)"]
+        MAPS["listeners_to_users<br/>listeners_to_frequencies"]
+        START_LIS["start_listeners()"]
+    end
+
+    subgraph Radio["Radio Layer"]
+        IFACE["Interface"]
+        SX["SX1276 (RadioLib)"]
+        STATUS["Status & Timer"]
+        MSG["Message (News / Wakeup)"]
+    end
+
+    subgraph NetLog["Network & Logging"]
+        WCS["WiFiClientSecure"]
+        HTTP["HTTPClient + ArduinoJson"]
+        LOG["Log (Serial)"]
+    end
+
+    SETUP --> ADV_LIST
+    SETUP --> LIS_LIST
+    SETUP --> WIFI
+    SETUP --> WCS
+    SETUP --> USERS
+    SETUP --> START_LIS
+
+    CFG -.-> RuntimeNS
+    CFG -.-> FETCHER
+    CFG -.-> QUEUE
+
+    ADV_LIST --> IFACE
+    LIS_LIST --> IFACE
+    START_LIS --> LIS_LIST
+
+    IFACE --> SX
+    IFACE --> STATUS
+    IFACE --> MSG
+    IFACE --> LOG
+
+    QUEUE --> MSG
+    FETCHER --> WCS
+    FETCHER --> HTTP
+    FETCHER --> LOG
+    FETCHER -.-> USERS
+```
