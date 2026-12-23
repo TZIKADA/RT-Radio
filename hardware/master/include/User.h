@@ -32,7 +32,7 @@ private:
   std::string name_;
   Protocol protocol_;
   std::vector<Device> devices_;
-  Status status_;
+  UserStatus status_;
 
 public:
   User(std::uint64_t id, std::string name, Protocol protocol,
@@ -45,6 +45,6 @@ public:
   Protocol protocol() const { return protocol_; }
   const std::vector<Device> &devices() const { return devices_; }
 
-  const Status &status() const { return status_; }
-  Status &status() { return status_; }
+  const UserStatus &status() const { return status_; }
+  UserStatus &status() { return status_; }
 };

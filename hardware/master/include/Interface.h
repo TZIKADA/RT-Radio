@@ -16,7 +16,7 @@ class Interface {
 private:
   std::string name_;
   SX1276 radio_;
-  Status status_;
+  InterfaceStatus status_;
 
 public:
   Interface(const char *name, const SX1276 &radio)
@@ -24,7 +24,7 @@ public:
 
   const std::string &name() const { return name_; }
 
-  Status status() const { return status_; }
+  InterfaceStatus &status() const { return status_; }
 
   bool start_listening(std::uint32_t frequency) {
     const ConfigLoRa_t config{.frequency = frequency};
