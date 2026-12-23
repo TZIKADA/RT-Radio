@@ -486,6 +486,15 @@ std::array<std::vector<std::size_t>, std::size(LISTENER_INTERFACES)>
 std::array<std::uint32_t, std::size(LISTENER_INTERFACES)>
     listeners_to_frequencies;
 
+void start_listeners() {
+  for (std::size_t i = 0; i < runtime::listeners.size(); ++i) {
+    if (!runtime::listeners[i].start_listening(
+            runtime::listeners_to_frequencies[i])) {
+      Log::error("%s: could not start listening", listeners[i].name());
+    }
+  }
+}
+
 } // namespace runtime
 
 constexpr unsigned long SERIAL_BAUD = 115200;
@@ -513,6 +522,8 @@ void setup() {
   client.setHandshakeTimeout(SSL_HANDSHAKE_TIMEOUT_S);
 
   runtime::load_users(client);
+
+  runtime::start_listeners();
 }
 
 void loop() { vTaskDelete(nullptr); }
