@@ -258,10 +258,12 @@ public:
 // Interface
 // =========
 
-const std::pair<char *, SX1276> ADVERTISER_INTERFACES[] = {
+using InterfaceConfig = std::pair<const char *, SX1276>;
+
+const InterfaceConfig ADVERTISER_INTERFACES[] = {
     {"advertiser1", SX1276(new Module(21, 22, 25, 26))},
 };
-const std::pair<char *, SX1276> LISTENER_INTERFACES[] = {
+const InterfaceConfig LISTENER_INTERFACES[] = {
     {"listener1", SX1276(new Module(27, 32, 33, 35))},
     {"listener2", SX1276(new Module(4, 13, 14, 34))},
 };
@@ -518,9 +520,11 @@ public:
 // Message queue
 // =============
 
+constexpr std::size_t MESSAGE_QUEUE_LENGTH = 15;
+
 class MessageQueue {
 public:
-  using Item = std::pair<std::uint32_t, Message>; // frequency, message
+  using Item = std::pair<std::uint32_t, Message>;
 
   MessageQueue()
       : handle_(xQueueCreate(MESSAGE_QUEUE_LENGTH, sizeof(Item *))) {}
