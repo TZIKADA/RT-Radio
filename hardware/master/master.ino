@@ -466,17 +466,25 @@ public:
   std::vector<Interface> &all() { return interfaces_; }
 };
 
-SupabaseFetcher supabase;
+// =========
+// User List
+// =========
 
-std::vector<User> users;
+class UserList {
+private:
+  std::vector<User> users_;
 
-bool load_users(WiFiClientSecure &client) {
-  if (!supabase.fetch_users(client, users)) {
-    Log::error("Failed to load users/devices from Supabase");
-    return false;
+public:
+  bool load(SupabaseFetcher &supabase, WiFiClientSecure &client) {
+    if (!supabase.fetch_users(client, users_)) {
+      Log::error("Failed to load users/devices from Supabase");
+      return false;
+    }
+    return true;
   }
-  return true;
-}
+
+  std::vector<User> &all() { return users_; }
+};
 
 // ====
 // WiFi
@@ -539,6 +547,7 @@ Wifi wifi;
 InterfaceList advertisers;
 InterfaceList listeners;
 
+UserList users;
 
 std::array<std::vector<std::size_t>, std::size(LISTENER_INTERFACES)>
     listeners_to_users;
@@ -572,7 +581,6 @@ void setup() {
   runtime::advertisers.load(ADVERTISER_INTERFACES);
   runtime::listeners.load(LISTENER_INTERFACES);
 
-  runtime::load_users(client);
   if (runtime::wifi.connect()) {
     WiFiClientSecure client;
     client.setInsecure();
