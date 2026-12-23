@@ -33,6 +33,7 @@ inline std::array<std::uint32_t, std::size(LISTENER_INTERFACES)>
 inline void start_listeners() {
   auto &list = listeners.all();
   for (std::size_t i = 0; i < list.size(); ++i) {
+    list[i].status().reset_timer();
     if (!list[i].start_listening(listeners_to_frequencies[i])) {
       Log::error("%s: could not start listening", list[i].name().c_str());
     }
