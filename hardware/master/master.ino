@@ -220,6 +220,25 @@ public:
 
     return payload;
   }
+
+  static bool is_valid(const std::vector<std::uint8_t> &payload) {
+    if (payload.empty() ||
+        payload[0] > static_cast<std::uint8_t>(MessageType::Wakeup)) {
+      return false;
+    }
+
+    const auto type = static_cast<MessageType>(payload[0]);
+    const std::size_t header = header_size(type);
+    if (payload.size() < header) {
+      return false;
+    }
+
+    const std::size_t body = payload.size() - header;
+    if (type == MessageType::Wakeup) {
+      return body == sizeof(std::uint64_t); // exactly one ID
+    }
+    return body % sizeof(std::uint64_t) == 0; // whole IDs only
+  }
 };
 
 const std::pair<std::string_view, SX1276> ADVERTISER_INTERFACES[] = {
@@ -262,12 +281,11 @@ public:
       return std::nullopt;
     }
 
-    if (payload.empty() ||
-        (payload[0] == static_cast<std::uint8_t>(MessageType::News) &&
-         payload.size() < 1 + sizeof(std::uint32_t))) {
+    if (!Message::is_valid(payload)) {
+      Log::warn("%s: dropped malformed message (%u bytes)", name_.c_str(),
+                (unsigned)payload.size());
       return std::nullopt;
     }
-
     return Message(payload);
   }
 
