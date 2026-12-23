@@ -280,7 +280,7 @@ public:
 
     if (state != RADIOLIB_ERR_NONE) {
       if (state != RADIOLIB_ERR_RX_TIMEOUT) {
-        Log::warn("%s: receive failed (%d)", name_, state);
+        Log::warn("%s: receive failed (%d)", name_.c_str(), state);
       }
       return std::nullopt;
     }
@@ -505,7 +505,7 @@ void start_listeners() {
   for (std::size_t i = 0; i < runtime::listeners.size(); ++i) {
     if (!runtime::listeners[i].start_listening(
             runtime::listeners_to_frequencies[i])) {
-      Log::error("%s: could not start listening", listeners[i].name());
+      Log::error("%s: could not start listening", listeners[i].name().c_str());
     }
   }
 }
