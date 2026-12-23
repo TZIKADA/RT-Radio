@@ -312,10 +312,6 @@ constexpr const std::string_view USERS_QUERY =
     "active=eq.true&order=id&devices.order=id";
 class SupabaseFetcher {
 private:
-  WiFiClientSecure client_;
-
-  // --- Request ---
-
   static String build_endpoint(const char *table, const char *query) {
     return String(SUPABASE_URL) + "/rest/v1/" + table + "?" + query;
   }
@@ -328,10 +324,11 @@ private:
     http.addHeader("Accept", "application/json");
   }
 
-  bool open_request(HTTPClient &http, const String &endpoint) {
+  bool open_request(HTTPClient &http, WiFiClientSecure &client,
+                    const String &endpoint) {
     http.useHTTP10(true);
     http.setTimeout(HTTP_TIMEOUT_MS);
-    if (!http.begin(client_, endpoint)) {
+    if (!http.begin(client, endpoint)) {
       Log::error("Supabase: could not open %s", endpoint.c_str());
       return false;
     }
@@ -360,9 +357,10 @@ private:
     return true;
   }
 
-  bool get_json(const char *table, const char *query, JsonDocument &out) {
+  bool get_json(WiFiClientSecure &client, const char *table, const char *query,
+                JsonDocument &out) {
     HTTPClient http;
-    if (!open_request(http, build_endpoint(table, query))) {
+    if (!open_request(http, client, build_endpoint(table, query))) {
       return false;
     }
     const bool ok = send_get(http, table) && read_body(http, table, out);
@@ -429,17 +427,11 @@ private:
   }
 
 public:
-  SupabaseFetcher() {
-    client_.setInsecure();
-    client_.setTimeout(HTTP_TIMEOUT_MS);
-    client_.setHandshakeTimeout(SSL_HANDSHAKE_TIMEOUT_S);
-  }
-
-  bool fetch_users(std::vector<User> &out) {
+  bool fetch_users(WiFiClientSecure &client, std::vector<User> &out) {
     out.clear();
 
     JsonDocument response;
-    if (!get_json(USERS_TABLE, USERS_QUERY, response)) {
+    if (!get_json(client, USERS_TABLE, USERS_QUERY, response)) {
       return false;
     }
 
@@ -464,16 +456,18 @@ namespace runtime {
 SupabaseFetcher supabase;
 
 std::vector<User> users;
-std::vector<Interface> advertisers;
-std::vector<Interface> listeners;
 
-bool load_users() {
-  if (!supabase.fetch_users(users)) {
+bool load_users(WiFiClientSecure &client) {
+  if (!supabase.fetch_users(client, users)) {
     Log::error("Failed to load users/devices from Supabase");
     return false;
   }
   return true;
 }
+
+std::vector<Interface> advertisers;
+std::vector<Interface> listeners;
+
 void load_advertisers() {
   for (auto &[name, radio] : ADVERTISER_INTERFACES) {
     advertisers.emplace_back(name, radio);
@@ -510,7 +504,12 @@ void setup() {
   runtime::load_advertisers();
   runtime::load_listeners();
 
-  runtime::load_users();
+  WiFiClientSecure client;
+  client.setInsecure();
+  client.setTimeout(HTTP_TIMEOUT_MS);
+  client.setHandshakeTimeout(SSL_HANDSHAKE_TIMEOUT_S);
+
+  runtime::load_users(client);
 }
 
 void loop() { vTaskDelete(nullptr); }
