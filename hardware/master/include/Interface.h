@@ -34,6 +34,10 @@ public:
   }
 
   std::optional<Message> read() {
+    if (radio_.checkIrq(RADIOLIB_IRQ_RX_DONE) <= 0) {
+      return std::nullopt;
+    }
+
     std::vector<std::uint8_t> payload(RADIOLIB_SX127X_MAX_PACKET_LENGTH);
     payload.resize(std::min(radio_.getPacketLength(), payload.size()));
 
