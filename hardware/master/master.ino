@@ -513,10 +513,6 @@ public:
   bool is_connected() const { return WiFi.status() == WL_CONNECTED; }
 };
 
-bool enqueue(const uint32_t frequency, const Message message,
-             TickType_t timeout = portMAX_DELAY) {
-  auto item = std::make_unique<std::pair<std::uint32_t, Message>>(
-      frequency, std::move(message));
 // =============
 // Message queue
 // =============
@@ -559,6 +555,7 @@ private:
 
 namespace runtime {
 
+SupabaseFetcher supabase;
 Wifi wifi;
 
 InterfaceList advertisers;
