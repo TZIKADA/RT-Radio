@@ -241,10 +241,10 @@ public:
   }
 };
 
-const std::pair<std::string_view, SX1276> ADVERTISER_INTERFACES[] = {
+const std::pair<char *, SX1276> ADVERTISER_INTERFACES[] = {
     {"advertiser1", SX1276(new Module(21, 22, 25, 26))},
 };
-const std::pair<std::string_view, SX1276> LISTENER_INTERFACES[] = {
+const std::pair<char *, SX1276> LISTENER_INTERFACES[] = {
     {"listener1", SX1276(new Module(27, 32, 33, 35))},
     {"listener2", SX1276(new Module(4, 13, 14, 34))},
 };
@@ -255,7 +255,7 @@ private:
   Status status_;
 
 public:
-  Interface(std::string_view name, const SX1276 &radio)
+  Interface(const char *name, const SX1276 &radio)
       : name_(name), radio_(radio) {}
 
   bool start_listening(uint32_t frequency, void (*on_packet)()) {
@@ -276,7 +276,7 @@ public:
 
     if (state != RADIOLIB_ERR_NONE) {
       if (state != RADIOLIB_ERR_RX_TIMEOUT) {
-        Log::warn("%s: receive failed (%d)", name_.c_str(), state);
+        Log::warn("%s: receive failed (%d)", name_, state);
       }
       return std::nullopt;
     }
@@ -296,14 +296,14 @@ public:
 // Supabase
 // ========
 
-constexpr const std::string_view SUPABASE_URL = "";
-constexpr const std::string_view SUPABASE_API_KEY = "";
-constexpr const std::string_view SUPABASE_AUTH_TOKEN = "";
+constexpr const char *SUPABASE_URL = "";
+constexpr const char *SUPABASE_API_KEY = "";
+constexpr const char *SUPABASE_AUTH_TOKEN = "";
 
 constexpr const unsigned long HTTP_TIMEOUT_MS = 10000;
 constexpr const int SSL_HANDSHAKE_TIMEOUT_S = 5;
-constexpr const std::string_view USERS_TABLE = "users";
-constexpr const std::string_view USERS_QUERY =
+constexpr const char *USERS_TABLE = "users";
+constexpr const char *USERS_QUERY =
     "select=id,name,protocol,devices!inner(id,name)&"
     "active=eq.true&order=id&devices.order=id";
 class SupabaseFetcher {
@@ -365,17 +365,10 @@ private:
   }
 
   static Protocol parse_protocol(const char *raw) {
-    std::string protocol(raw);
-    std::transform(
-        protocol.begin(), protocol.end(), protocol.begin(),
-        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-
-    if (protocol == "radiolib") {
+    if (strcasecmp(raw, "radiolib") == 0)
       return Protocol::RadioLib;
-    }
-    if (protocol == "radiohead") {
+    if (strcasecmp(raw, "radiohead") == 0)
       return Protocol::RadioHead;
-    }
     return Protocol::Mistry;
   }
 
@@ -493,9 +486,8 @@ std::array<uint32_t, std::size(LISTENER_INTERFACES)> listeners_to_frequencies;
 
 } // namespace runtime
 
-
-constexpr const std::string_view WIFI_SSID = "Kinneret College";
-constexpr const std::string_view WIFI_PASSWORD = "";
+constexpr const char *WIFI_SSID = "Kinneret College";
+constexpr const char *WIFI_PASSWORD = "";
 constexpr const unsigned long WIFI_POLL_MS = 300;
 constexpr unsigned long SERIAL_BAUD = 115200;
 
