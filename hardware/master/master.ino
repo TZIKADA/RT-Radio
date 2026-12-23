@@ -202,6 +202,10 @@ private:
     return std::bit_cast<T>(bytes);
   }
 
+  static std::size_t header_size(MessageType type) {
+    return type == MessageType::News ? 1 + sizeof(int) : 1;
+  }
+
   static std::vector<long long>
   read_targets(const std::vector<unsigned char> &in, std::size_t offset) {
     std::vector<long long> targets;
