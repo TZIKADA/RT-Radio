@@ -261,15 +261,6 @@ public:
 // Interface
 // =========
 
-using InterfaceConfig = std::pair<const char *, SX1276>;
-
-const InterfaceConfig ADVERTISER_INTERFACES[] = {
-    {"advertiser1", SX1276(new Module(21, 22, 25, 26))},
-};
-const InterfaceConfig LISTENER_INTERFACES[] = {
-    {"listener1", SX1276(new Module(27, 32, 33, 35))},
-    {"listener2", SX1276(new Module(4, 13, 14, 34))},
-};
 class Interface {
 private:
   std::string name_;
@@ -453,67 +444,6 @@ public:
   }
 };
 
-// ==============
-// Interface List
-// ==============
-
-class InterfaceList {
-private:
-  std::vector<Interface> interfaces_;
-  std::size_t current_ = 0;
-
-public:
-  void load(std::span<const InterfaceConfig> config) {
-    interfaces_.clear();
-    for (const auto &[name, radio] : config) {
-      interfaces_.emplace_back(name, radio);
-    }
-  }
-
-  std::vector<Interface> &all() { return interfaces_; }
-
-  Interface *current() {
-    return interfaces_.empty() ? nullptr : &interfaces_[current_];
-  }
-
-  Interface *next() {
-    if (!interfaces_.empty()) {
-      current_ = (current_ + 1) % interfaces_.size();
-    }
-    return current();
-  }
-};
-
-// =========
-// User List
-// =========
-
-class UserList {
-private:
-  std::vector<User> users_;
-  std::size_t current_ = 0;
-
-public:
-  bool load(SupabaseFetcher &supabase, WiFiClientSecure &client) {
-    if (!supabase.fetch_users(client, users_)) {
-      Log::error("Failed to load users/devices from Supabase");
-      return false;
-    }
-    return true;
-  }
-
-  std::vector<User> &all() { return users_; }
-
-  User *current() { return users_.empty() ? nullptr : &users_[current_]; }
-
-  User *next() {
-    if (!users_.empty()) {
-      current_ = (current_ + 1) % users_.size();
-    }
-    return current();
-  }
-};
-
 // ====
 // WiFi
 // ====
@@ -583,15 +513,23 @@ private:
 // Runtime
 // =======
 
+Interface ADVERTISER_INTERFACES[] = {
+    {"advertiser1", SX1276(new Module(21, 22, 25, 26))},
+};
+Interface LISTENER_INTERFACES[] = {
+    {"listener1", SX1276(new Module(27, 32, 33, 35))},
+    {"listener2", SX1276(new Module(4, 13, 14, 34))},
+};
+
 namespace runtime {
 
 SupabaseFetcher supabase;
 Wifi wifi;
 
-InterfaceList advertisers;
-InterfaceList listeners;
+List<Interface> advertiser = ADVERTISER_INTERFACES;
+List<Interface> listeners = LISTENER_INTERFACES;
 
-UserList users;
+List<User> users;
 MessageQueue messages;
 
 std::array<std::vector<std::size_t>, std::size(LISTENER_INTERFACES)>
@@ -622,9 +560,6 @@ constexpr std::uint32_t ADVERTISERS_FREQUENCY_POOL[] = {
 
 void setup() {
   Serial.begin(SERIAL_BAUD);
-
-  runtime::advertisers.load(ADVERTISER_INTERFACES);
-  runtime::listeners.load(LISTENER_INTERFACES);
 
   if (runtime::wifi.connect()) {
     WiFiClientSecure client;
