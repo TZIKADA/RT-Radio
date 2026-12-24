@@ -1,3 +1,6 @@
+#include "Iterator.h"
+#include "Store.h"
+
 #include <ArduinoJson.h>
 #include <HTTPClient.h>
 #include <RadioLib.h>
