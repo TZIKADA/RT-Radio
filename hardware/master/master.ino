@@ -143,7 +143,7 @@ enum class Protocol {
 class User {
 private:
   std::uint64_t id_;
-  std::string name_;
+  char *name_;
   Protocol protocol_;
   std::vector<Device> devices_;
   Status status_;
@@ -263,7 +263,7 @@ public:
 
 class Interface {
 private:
-  std::string name_;
+  char *name_;
   SX1276 radio_;
   Status status_;
 
@@ -292,13 +292,13 @@ public:
 
     if (state != RADIOLIB_ERR_NONE) {
       if (state != RADIOLIB_ERR_RX_TIMEOUT) {
-        Log::warn("%s: receive failed (%d)", name_.c_str(), state);
+        Log::warn("%s: receive failed (%d)", name_, state);
       }
       return std::nullopt;
     }
 
     if (!Message::is_valid(payload)) {
-      Log::warn("%s: dropped malformed message (%u bytes)", name_.c_str(),
+      Log::warn("%s: dropped malformed message (%u bytes)", name_,
                 (unsigned)payload.size());
       return std::nullopt;
     }
@@ -424,7 +424,7 @@ private:
     Log::info("Fetched %u users with %u devices", (unsigned)users.size(),
               (unsigned)count_devices(users));
     for (const User &user : users) {
-      Log::info("User %lld (%s): %u device(s)", user.id(), user.name().c_str(),
+      Log::info("User %lld (%s): %u device(s)", user.id(), user.name()),
                 (unsigned)user.devices().size());
     }
   }
@@ -541,7 +541,7 @@ void start_listeners() {
   auto &list = listeners.all();
   for (std::size_t i = 0; i < list.size(); ++i) {
     if (!list[i].start_listening(listeners_to_frequencies[i])) {
-      Log::error("%s: could not start listening", list[i].name().c_str());
+      Log::error("%s: could not start listening", list[i].name()));
     }
   }
 }
