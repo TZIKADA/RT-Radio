@@ -7,8 +7,9 @@ private:
 
 public:
   template <typename Range>
-  Store(const Range &items)
-      : queue_(std::deque<T>(std::begin(items), std::end(items))) {}
+  Store(Range items)
+      : queue_(std::deque<T>(std::make_move_iterator(std::begin(items)),
+                             std::make_move_iterator(std::end(items)))) {}
 
   T exchange(T in) {
     T out = std::move(queue_.front());

@@ -6,9 +6,8 @@ private:
   std::size_t current_ = 0;
 
 public:
-  Iterator() = default;
   template <typename Range>
-  Iterator(const Range &items) : items_(std::begin(items), std::end(items)) {}
+  Iterator(Range &items) : items_(std::move(items)) {}
 
   std::vector<T> &all() { return items_; }
 
