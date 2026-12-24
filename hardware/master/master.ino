@@ -521,6 +521,14 @@ Interface LISTENER_INTERFACES[] = {
     {"listener2", SX1276(new Module(4, 13, 14, 34))},
 };
 
+std::uint32_t LISTENERS_FREQUENCY_POOL[] = {
+    913600000, 913800000, 914000000, 914200000, 914400000,
+    914600000, 914800000, 915000000, 915200000, 915400000,
+};
+std::uint32_t ADVERTISERS_FREQUENCY_POOL[] = {
+    915600000, 915800000, 916000000, 916200000, 916400000,
+};
+
 namespace runtime {
 
 SupabaseFetcher supabase;
@@ -531,6 +539,9 @@ List<Interface> listeners = LISTENER_INTERFACES;
 
 List<User> users;
 MessageQueue messages;
+
+Store<uint32_t> listener_frequency_store = LISTENERS_FREQUENCY_POOL;
+Store<uint32_t> advertiser_frequency_store = ADVERTISERS_FREQUENCY_POOL;
 
 std::array<std::vector<std::size_t>, std::size(LISTENER_INTERFACES)>
     listeners_to_users;
@@ -549,14 +560,6 @@ void start_listeners() {
 } // namespace runtime
 
 constexpr unsigned long SERIAL_BAUD = 115200;
-
-constexpr std::uint32_t LISTENERS_FREQUENCY_POOL[] = {
-    913600000, 913800000, 914000000, 914200000, 914400000,
-    914600000, 914800000, 915000000, 915200000, 915400000,
-};
-constexpr std::uint32_t ADVERTISERS_FREQUENCY_POOL[] = {
-    915600000, 915800000, 916000000, 916200000, 916400000,
-};
 
 void setup() {
   Serial.begin(SERIAL_BAUD);
