@@ -322,20 +322,20 @@ constexpr const char *USERS_QUERY =
     "active=eq.true&order=id&devices.order=id";
 class SupabaseFetcher {
 private:
-  static String build_endpoint(const char *table, const char *query) {
-    return String(SUPABASE_URL) + "/rest/v1/" + table + "?" + query;
+  static std::string build_endpoint(const char *table, const char *query) {
+    return std::string(SUPABASE_URL) + "/rest/v1/" + table + "?" + query;
   }
 
   static void add_headers(HTTPClient &http) {
     http.addHeader("apikey", SUPABASE_API_KEY);
     if (SUPABASE_AUTH_TOKEN[0] != '\0') {
-      http.addHeader("Authorization", String("Bearer ") + SUPABASE_AUTH_TOKEN);
+      http.addHeader("Authorization", std::string("Bearer ") + SUPABASE_AUTH_TOKEN);
     }
     http.addHeader("Accept", "application/json");
   }
 
   bool open_request(HTTPClient &http, WiFiClientSecure &client,
-                    const String &endpoint) {
+                    const std::string &endpoint) {
     http.useHTTP10(true);
     http.setTimeout(HTTP_TIMEOUT_MS);
     if (!http.begin(client, endpoint)) {
