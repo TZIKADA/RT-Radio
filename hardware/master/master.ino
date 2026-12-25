@@ -1,6 +1,7 @@
 #include "includes/Iterator.h"
 #include "includes/Store.h"
 #include "includes/Timer.h"
+#include "includes/Status.h"
 
 #include <ArduinoJson.h>
 #include <HTTPClient.h>
