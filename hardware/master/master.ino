@@ -1,5 +1,6 @@
 #include "includes/Iterator.h"
 #include "includes/Store.h"
+#include "includes/Timer.h"
 
 #include <ArduinoJson.h>
 #include <HTTPClient.h>
@@ -66,26 +67,6 @@ public:
 
   template <typename... Args> static void error(const char *fmt, Args... args) {
     write(LogLevel::Error, "ERROR", fmt, args...);
-  }
-};
-
-// =====
-// Timer
-// =====
-
-class Timer {
-private:
-  std::chrono::steady_clock::time_point start_time_{};
-
-public:
-  void start() { start_time_ = std::chrono::steady_clock::now(); }
-
-  std::chrono::steady_clock::duration elapsed() const {
-    return std::chrono::steady_clock::now() - start_time_;
-  }
-
-  std::chrono::milliseconds elapsed_ms() const {
-    return std::chrono::duration_cast<std::chrono::milliseconds>(elapsed());
   }
 };
 
