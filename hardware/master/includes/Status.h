@@ -1,3 +1,5 @@
+#pragma once
+
 #include "Timer.h"
 
 constexpr unsigned int LOAD_SMOOTHING_FACTOR = 15;

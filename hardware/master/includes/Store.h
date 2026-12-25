@@ -1,3 +1,5 @@
+#pragma once
+
 #include <queue>
 
 // Equivalent exchange, lol (the original name was Alchemist)
