@@ -149,9 +149,9 @@ public:
     return radio_.begin(config) == RADIOLIB_ERR_NONE;
   }
 
-  bool start_listening(uint32_t frequency) {
-    return radio_.setFrequency(frequency) == RADIOLIB_ERR_NONE &&
-           radio_.startReceive() == RADIOLIB_ERR_NONE;
+  void start_listening(uint32_t frequency) {
+    radio_.setFrequency(frequency);
+    radio_.startReceive();
   }
 
   std::optional<Message> read() {
