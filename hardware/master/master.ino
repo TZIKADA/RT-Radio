@@ -149,7 +149,6 @@ public:
   std::optional<Message> read() {
     std::vector<uint8_t> buffer(radio_.getPacketLength());
     const int16_t state = radio_.readData(buffer.data(), buffer.size());
-    radio_.startReceive();
 
     if (state != RADIOLIB_ERR_NONE) {
       Log::warn("%s: receive failed (%d)", name().c_str(), state);
