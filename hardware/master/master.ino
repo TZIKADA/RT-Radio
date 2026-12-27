@@ -1,7 +1,7 @@
 #include "includes/Revolver.h"
+#include "includes/Status.h"
 #include "includes/Store.h"
 #include "includes/Timer.h"
-#include "includes/Status.h"
 
 #include <ArduinoJson.h>
 #include <HTTPClient.h>
@@ -144,11 +144,14 @@ public:
 
   Status status() const { return status_; }
 
+  bool begin() {
+    const ConfigLoRa_t config;
+    return radio_.begin(config) == RADIOLIB_ERR_NONE;
+  }
+
   bool start_listening(uint32_t frequency) {
-    const ConfigLoRa_t config{.frequency = frequency};
-    if (radio_.begin(config) != RADIOLIB_ERR_NONE)
-      return false;
-    return radio_.startReceive() == RADIOLIB_ERR_NONE;
+    return radio_.setFrequency(frequency) == RADIOLIB_ERR_NONE &&
+           radio_.startReceive() == RADIOLIB_ERR_NONE;
   }
 
   std::optional<Message> read() {
@@ -198,7 +201,8 @@ private:
   static void add_headers(HTTPClient &http) {
     http.addHeader("apikey", SUPABASE_API_KEY);
     if (SUPABASE_AUTH_TOKEN[0] != '\0') {
-      http.addHeader("Authorization", std::string("Bearer ") + SUPABASE_AUTH_TOKEN);
+      http.addHeader("Authorization",
+                     std::string("Bearer ") + SUPABASE_AUTH_TOKEN);
     }
     http.addHeader("Accept", "application/json");
   }
