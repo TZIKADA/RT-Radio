@@ -144,15 +144,7 @@ public:
 
   Status status() const { return status_; }
 
-  bool begin() {
-    const ConfigLoRa_t config;
-    return radio_.begin(config) == RADIOLIB_ERR_NONE;
-  }
-
-  void start_listening(uint32_t frequency) {
-    radio_.setFrequency(frequency);
-    radio_.startReceive();
-  }
+  RFM95 radio() { return radio_; }
 
   std::optional<Message> read() {
     std::vector<uint8_t> buffer(radio_.getPacketLength());
