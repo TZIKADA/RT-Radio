@@ -337,36 +337,27 @@ public:
 // Message queue
 // =============
 
-constexpr std::size_t MESSAGE_QUEUE_LENGTH = 15;
-
 class MessageQueue {
-public:
-  using Item = std::pair<std::uint32_t, Message>;
-
-  MessageQueue()
-      : handle_(xQueueCreate(MESSAGE_QUEUE_LENGTH, sizeof(Item *))) {}
-
-  bool enqueue(std::uint32_t frequency, Message message,
-               TickType_t timeout = portMAX_DELAY) {
-    auto item = std::make_unique<Item>(frequency, std::move(message));
-    Item *raw = item.get();
-    if (xQueueSend(handle_, &raw, timeout) != pdPASS) {
-      return false;
-    }
-    item.release();
-    return true;
-  }
-
-  std::unique_ptr<Item> dequeue(TickType_t timeout = portMAX_DELAY) {
-    Item *raw = nullptr;
-    if (xQueueReceive(handle_, &raw, timeout) != pdPASS) {
-      return nullptr;
-    }
-    return std::unique_ptr<Item>(raw);
-  }
-
 private:
   QueueHandle_t handle_;
+  using Item = std::unique_ptr<std::pair<std::uint32_t, Message>>;
+
+public:
+  MessageQueue() : handle_(xQueueCreate(MESSAGE_QUEUE_LENGTH, sizeof(Item))) {}
+
+  void enqueue(std::uint32_t frequency, Message message,
+               TickType_t timeout = portMAX_DELAY) {
+    Item item =
+        std::make_unique<Item::element_type>(frequency, std::move(message));
+    xQueueSend(handle_, &item, timeout);
+    item.release();
+  }
+
+  Item dequeue(TickType_t timeout = portMAX_DELAY) {
+    Item item;
+    xQueueReceive(handle_, &item, timeout);
+    return item;
+  }
 };
 
 // =======
