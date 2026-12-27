@@ -155,26 +155,22 @@ public:
   }
 
   std::optional<Message> read() {
-    std::vector<unsigned char> payload(MAX_PACKET_LENGTH);
-    payload.resize(std::min(radio_.getPacketLength(), payload.size()));
-
-    const int16_t state = radio_.readData(payload.data(), payload.size());
-
+    std::vector<uint8_t> buffer(radio_.getPacketLength());
+    const int16_t state = radio_.readData(buffer.data(), buffer.size());
     radio_.startReceive();
 
     if (state != RADIOLIB_ERR_NONE) {
-      if (state != RADIOLIB_ERR_RX_TIMEOUT) {
-        Log::warn("%s: receive failed (%d)", name_, state);
-      }
+      Log::warn("%s: receive failed (%d)", name().c_str(), state);
       return std::nullopt;
     }
 
-    if (!Message::is_valid(payload)) {
-      Log::warn("%s: dropped malformed message (%u bytes)", name_,
-                (unsigned)payload.size());
+    Message message;
+    if (!message.deserialize(buffer)) {
+      Log::warn("%s: dropped malformed message (%u bytes)", name().c_str(),
+                static_cast<unsigned>(buffer.size()));
       return std::nullopt;
     }
-    return Message(payload);
+    return message;
   }
 };
 
