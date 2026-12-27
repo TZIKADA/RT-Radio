@@ -345,8 +345,6 @@ public:
 
   MessageQueue()
       : handle_(xQueueCreate(MESSAGE_QUEUE_LENGTH, sizeof(Item *))) {}
-  MessageQueue(const MessageQueue &) = delete;
-  MessageQueue &operator=(const MessageQueue &) = delete;
 
   bool enqueue(std::uint32_t frequency, Message message,
                TickType_t timeout = portMAX_DELAY) {
