@@ -133,11 +133,11 @@ public:
 class Interface {
 private:
   char *name_;
-  SX1276 radio_;
+  RFM95 radio_;
   Status status_;
 
 public:
-  Interface(const char *name, const SX1276 &radio)
+  Interface(const char *name, const RFM95 &radio)
       : name_(name), radio_(radio) {}
 
   const std::string &name() const { return name_; }
@@ -152,7 +152,7 @@ public:
   }
 
   std::optional<Message> read() {
-    std::vector<unsigned char> payload(RADIOLIB_SX127X_MAX_PACKET_LENGTH);
+    std::vector<unsigned char> payload(MAX_PACKET_LENGTH);
     payload.resize(std::min(radio_.getPacketLength(), payload.size()));
 
     const int16_t state = radio_.readData(payload.data(), payload.size());
@@ -383,11 +383,11 @@ private:
 // =======
 
 Interface ADVERTISER_INTERFACES[] = {
-    {"advertiser1", SX1276(new Module(21, 22, 25, 26))},
+    {"advertiser1", RFM95(new Module(21, 22, 25, 26))},
 };
 Interface LISTENER_INTERFACES[] = {
-    {"listener1", SX1276(new Module(27, 32, 33, 35))},
-    {"listener2", SX1276(new Module(4, 13, 14, 34))},
+    {"listener1", RFM95(new Module(27, 32, 33, 35))},
+    {"listener2", RFM95(new Module(4, 13, 14, 34))},
 };
 
 std::uint32_t LISTENERS_FREQUENCY_POOL[] = {
