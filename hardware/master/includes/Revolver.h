@@ -8,7 +8,8 @@ private:
   std::size_t current_ = 0;
 
 public:
-  template <typename Range> Revolver(Range &items) : items_(std::move(items)) {}
+  template <typename Range>
+  Revolver(Range &&items) : items_(std::move(items)) {}
 
   std::vector<T> &all() { return items_; }
 

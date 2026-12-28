@@ -9,7 +9,7 @@ private:
 
 public:
   template <typename Range>
-  Store(Range items)
+  Store(Range &&items)
       : queue_(std::deque<T>(std::make_move_iterator(std::begin(items)),
                              std::make_move_iterator(std::end(items)))) {}
 
