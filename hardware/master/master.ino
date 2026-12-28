@@ -97,6 +97,11 @@ public:
 
   bool has_message() { return radio_.checkIrq(RADIOLIB_IRQ_RX_DONE) > 0; }
 
+  void init() {
+    radio_begin(new ConfigLoRa_t);
+    radio_.startReceive();
+  }
+
   std::optional<Message> read() {
     std::vector<uint8_t> buffer(radio_.getPacketLength());
     const int16_t state = radio_.readData(buffer.data(), buffer.size());
