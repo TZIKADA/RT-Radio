@@ -81,7 +81,7 @@ constexpr unsigned int MAX_FAILED_COUNT = 3;
 
 class Interface {
 private:
-  char *name_;
+  std::string name_;
   RFM95 radio_;
   Status status_;
 
@@ -97,8 +97,8 @@ public:
 
   bool has_message() { return radio_.checkIrq(RADIOLIB_IRQ_RX_DONE) > 0; }
 
-  void init() {
-    radio_begin(new ConfigLoRa_t);
+  void init(ConfigLoRa_t config) {
+    radio_.begin(config);
     radio_.startReceive();
   }
 
@@ -137,24 +137,23 @@ constexpr const char *USERS_QUERY =
     "active=eq.true&order=id&devices.order=id";
 class SupabaseFetcher {
 private:
-  static std::string build_endpoint(const char *table, const char *query) {
-    return std::string(SUPABASE_URL) + "/rest/v1/" + table + "?" + query;
+  static String build_endpoint(const char *table, const char *query) {
+    return String(SUPABASE_URL) + "/rest/v1/" + table + "?" + query;
   }
 
   static void add_headers(HTTPClient &http) {
     http.addHeader("apikey", SUPABASE_API_KEY);
     if (SUPABASE_AUTH_TOKEN[0] != '\0') {
-      http.addHeader("Authorization",
-                     std::string("Bearer ") + SUPABASE_AUTH_TOKEN);
+      http.addHeader("Authorization", String("Bearer ") + SUPABASE_AUTH_TOKEN);
     }
     http.addHeader("Accept", "application/json");
   }
 
   bool open_request(HTTPClient &http, WiFiClientSecure &client,
-                    const std::string &endpoint) {
+                    const String &endpoint) {
     http.useHTTP10(true);
     http.setTimeout(HTTP_TIMEOUT_MS);
-    if (!http.begin(client, endpoint)) {
+    if (!http.begin(client, endpoint.c_str())) {
       Log::error("Supabase: could not open %s", endpoint.c_str());
       return false;
     }
@@ -241,7 +240,7 @@ private:
               (unsigned)count_devices(users));
     for (const User &user : users) {
       Log::info("User %lld (%s): %u device(s)", user.id(), user.name()),
-                (unsigned)user.devices().size());
+          (unsigned)user.devices().size();
     }
   }
 
@@ -292,6 +291,8 @@ private:
 // Message queue
 // =============
 
+constexpr int MESSAGE_QUEUE_LENGTH = 20;
+
 class MessageQueue {
 private:
   QueueHandle_t handle_;
@@ -319,19 +320,19 @@ public:
 // Runtime
 // =======
 
-Interface ADVERTISER_INTERFACES[] = {
+std::vector<Interface> ADVERTISER = {
     {"advertiser1", RFM95(new Module(21, 22, 25, 26))},
 };
-Interface LISTENER_INTERFACES[] = {
+std::vector<Interface> LISTENERS = {
     {"listener1", RFM95(new Module(27, 32, 33, 35))},
     {"listener2", RFM95(new Module(4, 13, 14, 34))},
 };
 
-uint32_t LISTENERS_FREQUENCY_POOL[] = {
+std::vector<uint32_t> LISTENER_FREQUENCY_STORE = {
     913600000, 913800000, 914000000, 914200000, 914400000,
     914600000, 914800000, 915000000, 915200000, 915400000,
 };
-uint32_t ADVERTISERS_FREQUENCY_POOL[] = {
+std::vector<uint32_t> ADVERTISER_FREQUENCY_STORE = {
     915600000, 915800000, 916000000, 916200000, 916400000,
 };
 
@@ -340,27 +341,25 @@ namespace runtime {
 SupabaseFetcher supabase;
 Wifi wifi;
 
-Revolver<Interface> advertiser = ADVERTISER_INTERFACES;
-Revolver<Interface> listeners = LISTENER_INTERFACES;
-
+Revolver<Interface> advertiser = ADVERTISER;
+Revolver<Interface> listeners = LISTENERS;
 Revolver<User> users;
 MessageQueue messages;
 
-Store<uint32_t> listener_frequency_store = LISTENERS_FREQUENCY_POOL;
-Store<uint32_t> advertiser_frequency_store = ADVERTISERS_FREQUENCY_POOL;
-
-std::array<std::vector<std::size_t>, std::size(LISTENER_INTERFACES)>
-    listeners_to_users;
-std::array<std::uint32_t, std::size(LISTENER_INTERFACES)>
-    listeners_to_frequencies;
+Store<uint32_t> listener_frequency_store = LISTENER_FREQUENCY_STORE;
+Store<uint32_t> advertiser_frequency_store = ADVERTISER_FREQUENCY_STORE;
 
 } // namespace runtime
 
-constexpr unsigned long SERIAL_BAUD = 115200;
+namespace startup {
+
+void advertisers() {}
+
+} // namespace startup
 
 void setup() {
-  Serial.begin(SERIAL_BAUD);
-  runtime::wifi.connect()
+  Serial.begin(115200);
+  runtime::wifi.connect();
 }
 
 void loop() { vTaskDelete(nullptr); }
