@@ -93,7 +93,7 @@ public:
 
   unsigned int load() const { return load_; }
   void update_load() {
-    load_ = (load_ * LOAD_SMOOTHING_FACTOR + timer_.elapsed_ms()) /
+    load_ = (load_ * LOAD_SMOOTHING_FACTOR + timer_.elapsed()) /
             (LOAD_SMOOTHING_FACTOR + 1);
   }
 
