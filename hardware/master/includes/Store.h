@@ -19,4 +19,10 @@ public:
     queue_.push(std::move(in));
     return out;
   }
+
+  T steal() {
+    T out = std::move(queue_.front());
+    queue_.pop();
+    return out;
+  }
 };
