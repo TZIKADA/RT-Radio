@@ -73,7 +73,15 @@ public:
   }
 };
 
-constexpr unsigned int MAX_FAILED_COUNT = 3;
+class Timer {
+private:
+  unsigned long start_time_{};
+
+public:
+  void start() { start_time_ = millis(); }
+
+  unsigned long elapsed() const { return millis() - start_time_; }
+};
 
 // =========
 // Interface
