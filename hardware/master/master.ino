@@ -279,6 +279,7 @@ public:
     return true;
   }
 
+private:
   bool is_connected() const { return WiFi.status() == WL_CONNECTED; }
 };
 
