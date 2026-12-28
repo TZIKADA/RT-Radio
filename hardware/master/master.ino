@@ -334,10 +334,10 @@ namespace runtime {
 SupabaseFetcher supabase;
 Wifi wifi;
 
-List<Interface> advertiser = ADVERTISER_INTERFACES;
-List<Interface> listeners = LISTENER_INTERFACES;
+Revolver<Interface> advertiser = ADVERTISER_INTERFACES;
+Revolver<Interface> listeners = LISTENER_INTERFACES;
 
-List<User> users;
+Revolver<User> users;
 MessageQueue messages;
 
 Store<uint32_t> listener_frequency_store = LISTENERS_FREQUENCY_POOL;
@@ -348,31 +348,13 @@ std::array<std::vector<std::size_t>, std::size(LISTENER_INTERFACES)>
 std::array<std::uint32_t, std::size(LISTENER_INTERFACES)>
     listeners_to_frequencies;
 
-void start_listeners() {
-  auto &list = listeners.all();
-  for (std::size_t i = 0; i < list.size(); ++i) {
-    if (!list[i].start_listening(listeners_to_frequencies[i])) {
-      Log::error("%s: could not start listening", list[i].name()));
-    }
-  }
-}
-
 } // namespace runtime
 
 constexpr unsigned long SERIAL_BAUD = 115200;
 
 void setup() {
   Serial.begin(SERIAL_BAUD);
-
-  if (runtime::wifi.connect()) {
-    WiFiClientSecure client;
-    client.setInsecure();
-    client.setTimeout(HTTP_TIMEOUT_MS);
-    client.setHandshakeTimeout(SSL_HANDSHAKE_TIMEOUT_S);
-    runtime::users.load(runtime::supabase, client);
-  }
-
-  runtime::start_listeners();
+  runtime::wifi.connect()
 }
 
 void loop() { vTaskDelete(nullptr); }
