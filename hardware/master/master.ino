@@ -424,13 +424,25 @@ Store<uint32_t> advertiser_frequency_store = ADVERTISER_FREQUENCY_STORE;
 
 namespace startup {
 
-void advertisers() {}
+void listeners() {
+  for (Interface &listener : runtime::listeners.all()) {
+    const auto frequency = runtime::listener_frequency_store.steal();
+
+    ConfigLoRa_t config;
+    config.frequency = frequency;
+    listener.init(config);
+
+    Log::info("%s: listening on %lu Hz", listener.name().c_str(), frequency);
+  }
+}
 
 } // namespace startup
 
 void setup() {
   Serial.begin(115200);
   runtime::wifi.connect();
+
+  startup::listeners();
 }
 
 void loop() { vTaskDelete(nullptr); }
