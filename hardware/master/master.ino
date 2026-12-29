@@ -512,6 +512,10 @@ void setup() {
   runtime::wifi.connect();
 
   startup::listeners();
+
+  if (!startup::fetch_users()) {
+    Log::error("Startup: could not fetch users");
+  }
 }
 
 void loop() { vTaskDelete(nullptr); }
