@@ -303,30 +303,99 @@ private:
     for (const User &user : users) {
       total += user.devices().size();
     }
-    return total;
   }
+}
 
-  static void log_users(const std::vector<User> &users) {
-    Log::info("Fetched %u users with %u devices", (unsigned)users.size(),
-              (unsigned)count_devices(users));
-    for (const User &user : users) {
-      Log::info("User %lld (%s): %u device(s)", user.id(), user.name()),
-          (unsigned)user.devices().size();
-    }
-  }
+// ========
+// Supabase
+// ========
 
+constexpr const char *SUPABASE_URL = "";
+constexpr const char *SUPABASE_API_KEY = "";
+constexpr const char *SUPABASE_AUTH_TOKEN = "";
+constexpr const char *SUPABASE_ROOT_CA = ""; // PEM certificate
+
+constexpr unsigned long HTTP_TIMEOUT_MS = 10000;
+constexpr int SSL_HANDSHAKE_TIMEOUT_S = 5;
+constexpr const char *USERS_QUERY =
+    "/rest/v1/users?select=id,name,protocol,devices!inner(id,name)&"
+    "active=eq.true&order=id&devices.order=id";
+
+class SupabaseFetcher {
 public:
-  bool fetch_users(WiFiClientSecure &client, std::vector<User> &out) {
-    out.clear();
+  bool fetch_users(std::vector<User> &out) {
+    WiFiClientSecure client;
+    if (SUPABASE_ROOT_CA[0] != '\0') {
+      client.setCACert(SUPABASE_ROOT_CA);
+    } else {
+      Log::warn("Supabase: no root CA, server is NOT verified");
+      client.setInsecure();
+    }
+    client.setHandshakeTimeout(SSL_HANDSHAKE_TIMEOUT_S);
+
+    HTTPClient http;
+    http.useHTTP10(true); // needed to parse straight from the stream
+    http.setTimeout(HTTP_TIMEOUT_MS);
+    if (!http.begin(client, String(SUPABASE_URL) + USERS_QUERY)) {
+      Log::error("Supabase: could not open connection");
+      return false;
+    }
+    add_headers(http);
 
     JsonDocument response;
-    if (!get_json(client, USERS_TABLE, USERS_QUERY, response)) {
+    const bool ok = get_json(http, response);
+    http.end();
+    if (!ok) {
       return false;
     }
 
-    parse_users(response.as<JsonArray>(), out);
-    log_users(out);
+    out.clear();
+    for (JsonObject row : response.as<JsonArray>()) {
+      out.push_back(parse_user(row));
+    }
     return true;
+  }
+
+private:
+  static void add_headers(HTTPClient &http) {
+    http.addHeader("apikey", SUPABASE_API_KEY);
+    if (SUPABASE_AUTH_TOKEN[0] != '\0') {
+      http.addHeader("Authorization", String("Bearer ") + SUPABASE_AUTH_TOKEN);
+    }
+    http.addHeader("Accept", "application/json");
+  }
+
+  static bool get_json(HTTPClient &http, JsonDocument &out) {
+    const int code = http.GET();
+    if (code != HTTP_CODE_OK) {
+      Log::error("Supabase GET failed (%d): %s", code,
+                 http.getString().c_str());
+      return false;
+    }
+    const DeserializationError error = deserializeJson(out, http.getStream());
+    if (error) {
+      Log::error("Supabase returned invalid JSON: %s", error.c_str());
+      return false;
+    }
+    return true;
+  }
+
+  static Protocol parse_protocol(const char *raw) {
+    if (strcasecmp(raw, "radiolib") == 0)
+      return Protocol::RadioLib;
+    if (strcasecmp(raw, "radiohead") == 0)
+      return Protocol::RadioHead;
+    return Protocol::Mistry;
+  }
+
+  static User parse_user(JsonObject row) {
+    std::vector<Device> devices;
+    for (JsonObject device : row["devices"].as<JsonArray>()) {
+      devices.emplace_back(device["id"] | 0LL,
+                           std::string(device["name"] | ""));
+    }
+    return User(row["id"] | 0LL, std::string(row["name"] | ""),
+                parse_protocol(row["protocol"] | ""), std::move(devices));
   }
 };
 
